@@ -1,4 +1,34 @@
 #Requires -Version 7.2
+function Resolve-CheckoutLocation {
+    param([hashtable]$Previous, [string]$Requested)
+    if (-not $Previous) {
+        if ($Requested) { return $Requested }
+        return 'swedencentral'
+    }
+    $prefix = "rg-retailtx-checkout-$($Previous.environmentName)-"
+    if (-not $Previous.resourceGroupName.StartsWith($prefix, [StringComparison]::Ordinal)) {
+        throw 'Saved resource group does not match the environment; retain state and reconcile.'
+    }
+    $saved = $Previous.resourceGroupName.Substring($prefix.Length)
+    if ($saved -cnotmatch '^[a-z][a-z0-9]+$' -or
+        ($Previous['location'] -and $Previous.location -cne $saved)) {
+        throw 'Saved deployment location is inconsistent; retain state and reconcile.'
+    }
+    if ($Requested -and $Requested -cne $saved) {
+        throw "This environment belongs to $saved, not $Requested. Run Down in the saved region before changing regions."
+    }
+    return $saved
+}
+
+function Assert-CheckoutFreshDeploymentHistory {
+    $names = @($deploymentName, "checkout-oba-reader-$EnvironmentName",
+        "checkout-sre-monitoring-$EnvironmentName", "checkout-monitor-settings-$EnvironmentName")
+    $records = @(Invoke-Az @('deployment', 'sub', 'list') -TimeoutSeconds 60)
+    if (@($records | Where-Object { $_.name -in $names }).Count) {
+        throw 'Deployment history already exists for this environment without a matching ownership manifest. No deployment was submitted. Reconcile the old receipts with their owner, or use a new environment name. Never delete live resources or permissions just to bypass this check.'
+    }
+}
+
 function Assert-CheckoutLatencyAlertSettled {
     <#
     .SYNOPSIS

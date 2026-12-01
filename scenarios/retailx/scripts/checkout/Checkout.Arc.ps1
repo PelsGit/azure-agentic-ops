@@ -55,23 +55,28 @@ function Initialize-CheckoutArc {
 }
 
 function Wait-CheckoutArcCommand {
-    param([Parameter(Mandatory)][hashtable]$State)
+    param([Parameter(Mandatory)][hashtable]$State,
+        [ValidateRange(0, 900)][int]$WaitSeconds = 300)
     $command = $State.pendingArcCommand
     if (-not $command) { throw 'No pending Arc command to observe.' }
-    $deadline = [DateTimeOffset]::UtcNow.AddMinutes(5)
+    $deadline = [DateTimeOffset]::UtcNow.AddSeconds($WaitSeconds)
     do {
         $result = Invoke-TokenRequest -Resource 'https://management.azure.com/' `
             -Uri "https://management.azure.com$($command.id)?api-version=2024-07-10" -AllowMissing
         $view = if ($result) { $result.properties['instanceView'] } else { $null }
         if ($view -and $view.executionState -in @('Succeeded', 'Failed', 'TimedOut', 'Canceled')) {
-            $State.lastArcCommand = @{ id = $command.id; action = $command.action; result = $view
+            $State.lastArcCommand = @{ id = $command.id; action = $command.action; runId = $command['runId']; result = $view
                 observedAt = [DateTimeOffset]::UtcNow.ToString('o') }
-            $State.pendingArcCommand = $null
             if ($command.action -ceq 'probe') { $State.arcProbeVerified = $false }
             elseif ($command.action -ceq 'install-controller') { $State.controllerInstalled = $false }
             if ($view.executionState -cne 'Succeeded' -or $view.exitCode -ne 0) {
+                if ($command.action -ceq 'service-fault' -and $command['runId'] -and
+                    $State.activeFault -and $State.activeFault.runId -ceq $command.runId) {
+                    $State.activeFault.phase = 'admission-failed'
+                }
+                $State.pendingArcCommand = $null
                 Save-RetailState $State $statePath
-                throw "Arc command finished as $($view.executionState), exit $($view.exitCode). Inspect the saved receipt; no replay was attempted."
+                throw "Arc command finished as $($view.executionState), exit $($view.exitCode). Run Ready to reconcile a failed admission, or use the exact Undo if a service fault remains. No replay was attempted; the receipt is saved."
             }
             if ($command.action -ceq 'probe') {
                 if ($view.output -notmatch '(?m)^checkout-arc-probe-ok$' -or -not [string]::IsNullOrWhiteSpace($view.error)) {
@@ -81,12 +86,20 @@ function Wait-CheckoutArcCommand {
                 $State.arcProbeVerified = $true
             } elseif ($command.action -ceq 'install-controller') {
                 $State.controllerInstalled = $true
+            } elseif ($command.action -in @('service-fault', 'service-reset')) {
+                Complete-CheckoutServiceCommand -State $State -Command $command -View $view
             }
+            $State.pendingArcCommand = $null
             Save-RetailState $State $statePath
             return $view
         }
         if ([DateTimeOffset]::UtcNow -ge $deadline) {
-            throw 'Arc command outcome is UNKNOWN after five minutes. Use ObserveArc to read the same command, not resubmit it.'
+            Write-Warning 'Arc has not published a terminal guest result within the observation window. Execution is UNKNOWN, not failed. Do not resubmit the operation.'
+            return [pscustomobject]@{
+                status = 'Pending'; executionState = 'Unknown'; action = $command.action
+                commandId = $command.id; nextAction = 'ObserveArc'
+                next = ".\scenarios\retailx\scripts\Invoke-CheckoutDemo.ps1 ObserveArc -SubscriptionId $subscription -EnvironmentName $EnvironmentName -Location $Location"
+            }
         }
         Start-Sleep -Seconds 10
     } while ($true)
@@ -95,13 +108,28 @@ function Wait-CheckoutArcCommand {
 function Invoke-CheckoutArcCommand {
     param([Parameter(Mandatory)][hashtable]$State,
         [Parameter(Mandatory)][string]$Script,
-        [Parameter(Mandatory)][string]$Operation)
+        [Parameter(Mandatory)][string]$Operation,
+        [hashtable]$ServiceRequest)
     if ($State.pendingArcCommand) { throw 'An Arc command is unsettled. Use ObserveArc; do not submit another.' }
+    if ($Operation -in @('service-fault', 'service-reset') -and
+        (-not $ServiceRequest -or $ServiceRequest.ownerToken -cne $State.ownerToken -or
+            -not $State.activeFault -or $State.activeFault.scenario -cne 'service' -or
+            $ServiceRequest.runId -cne $State.activeFault.runId)) {
+        throw 'Service command admission requires the exact owned active fault request.'
+    }
     $machine = Get-CheckoutArcMachine $State
-    if (-not $machine -or $machine.properties['status'] -cne 'Connected') { throw 'Arc machine is not Connected.' }
+    if (-not $machine -or $machine.properties['status'] -cne 'Connected') {
+        throw 'Arc machine is not Connected. Check whether the backend VM is running (including any subscription shutdown automation); start it if authorized and wait for Arc to reconnect. No guest command was submitted.'
+    }
     $name = 'rtx-' + [guid]::NewGuid().ToString('N').Substring(0, 24)
     $id = "$($State.outputs.arcMachineId)/runCommands/$name"
     $State.pendingArcCommand = @{ id = $id; action = $Operation; requestedAt = [DateTimeOffset]::UtcNow.ToString('o') }
+    if ($Operation -in @('service-fault', 'service-reset')) {
+        $State.pendingArcCommand.ownerToken = $State.ownerToken
+        $State.pendingArcCommand.runId = $State.activeFault.runId
+        $State.pendingArcCommand.originalActor = $State.activeFault.actor
+        $State.pendingArcCommand.actor = $ServiceRequest.actor
+    }
     if ($Operation -ceq 'probe') { $State.arcProbeVerified = $false }
     elseif ($Operation -ceq 'install-controller') { $State.controllerInstalled = $false }
     Save-RetailState $State $statePath

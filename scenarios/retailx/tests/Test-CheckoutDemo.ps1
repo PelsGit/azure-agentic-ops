@@ -334,13 +334,19 @@ function Invoke-TokenRequest {
             $request = $Matches[1] | ConvertFrom-Json -AsHashtable
             if ($request.action -eq 'fault') {
                 $script:service = @{ active = $false; healthy = $false
-                    marker = @{ runId = $request.runId; actor = $request.actor; phase = 'fault-active' } }
+                    marker = @{ scenario = 'service'; runId = $request.runId; actor = $request.actor; phase = 'fault-active' } }
             } elseif ($request.action -eq 'reset') {
                 $script:service.active = $true
                 $script:service.healthy = $true
                 $script:service.marker.phase = 'recovered'
                 $script:service.marker.recoveredAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
+                $script:service.marker.recoveredBy = $request.actor
+                $script:service.marker.recoveryReason = 'reset'
             } else { throw 'Unexpected controller action.' }
+            $script:arcView.output = (@{ schemaVersion = 1; event = 'checkout-service-observation'
+                ownerToken = $script:persisted.ownerToken; service = 'retailtx-price-primary.service'
+                active = $script:service.active; healthy = $script:service.healthy
+                marker = $script:service.marker } | ConvertTo-Json -Depth 8 -Compress)
         }
         return
     }
@@ -483,6 +489,84 @@ $script:failPut = $false
 $script:arcView = @{ executionState = 'Failed'; exitCode = 1 }
 Assert-Rejected { Wait-CheckoutArcCommand (Get-CheckoutState) } 'finished as Failed'
 Assert-Test ($null -eq $script:persisted.pendingArcCommand) 'A terminal failed command is settled, not successful.'
+
+foreach ($sideEffects in @($false, $true)) {
+    New-TestState
+    $Scenario = 'service'
+    $script:failPut = $true
+    Assert-Rejected { Invoke-CheckoutFault } 'Unknown transport outcome'
+    $script:failPut = $false
+    $script:arcView = @{ executionState = 'Failed'; exitCode = 1; endTime = [DateTimeOffset]::UtcNow.ToString('o') }
+    Assert-Rejected { Wait-CheckoutArcCommand (Get-CheckoutState) } 'finished as Failed'
+    Assert-Test ($script:persisted.activeFault.phase -ceq 'admission-failed') `
+        'Terminal failure must retain a recoverable failed admission instead of an unresolvable injecting phase.'
+    $before = $script:writes.Count
+    if ($sideEffects) {
+        $script:service = @{ active = $false; healthy = $false; marker = @{
+            scenario = 'service'; phase = 'fault-active'; runId = $script:persisted.activeFault.runId
+            actor = $script:persisted.activeFault.actor } }
+        Assert-Test (-not (Invoke-Ready).ready) 'A failed command with guest side effects must not retire its fault.'
+        $null = Invoke-CheckoutFault -Undo
+        Assert-Test ($script:persisted.activeFault.phase -ceq 'verify-recovery') `
+            'An exact-run operator reset must remain available after partial failed admission.'
+    } else {
+        $script:service.observedAtUtc = [DateTimeOffset]::UtcNow.AddMinutes(-1).ToString('o')
+        Assert-Test (-not (Invoke-Ready).ready) 'Pre-failure healthy evidence cannot reconcile failed admission.'
+        $script:service.observedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
+        $script:oldTelemetry = $true
+        Assert-Test (-not (Invoke-Ready).ready) 'Failed admission still needs customer samples after terminal execution.'
+        $script:oldTelemetry = $false
+        Assert-Test ((Invoke-Ready).ready -and $null -eq $script:persisted.activeFault -and
+            $script:persisted.lastFault.outcome -ceq 'AdmissionNotApplied' -and $script:writes.Count -eq $before) `
+            'Confirmed side-effect-free failed admission must reconcile without replay or a guest reset.'
+    }
+}
+
+foreach ($action in @('service-fault', 'service-reset')) {
+    New-TestState
+    $script:persisted.activeFault = @{ scenario = 'service'; phase = 'injecting'
+        runId = $subscription; actor = $subscription }
+    $script:persisted.pendingArcCommand = @{
+        id = "$($script:persisted.outputs.arcMachineId)/runCommands/delayed-service"
+        action = $action; ownerToken = $subscription; runId = $subscription
+        originalActor = $subscription; actor = $subscription
+    }
+    $script:arcView = @{ executionState = 'Unknown'; exitCode = 0 }
+    $before = $script:writes.Count
+    $pending = Wait-CheckoutArcCommand (Get-CheckoutState) -WaitSeconds 0
+    Assert-Test ($pending.status -ceq 'Pending' -and $pending.nextAction -ceq 'ObserveArc' -and
+        $null -ne $script:persisted.pendingArcCommand -and $script:persisted.activeFault.phase -ceq 'injecting') `
+        'Observation expiry must return an explicit pending result without claiming success or losing intent.'
+    $isReset = $action -ceq 'service-reset'
+    $receipt = @{ schemaVersion = 1; event = 'checkout-service-observation'; ownerToken = $subscription
+        service = 'retailtx-price-primary.service'; active = $isReset; healthy = $isReset
+        marker = @{ scenario = 'service'; phase = $(if ($isReset) { 'recovered' } else { 'fault-active' })
+            runId = $subscription; actor = $subscription; recoveryReason = 'reset'; recoveredBy = $subscription } }
+    $script:arcView = @{ executionState = 'Succeeded'; exitCode = 0
+        output = ($receipt | ConvertTo-Json -Depth 5 -Compress) }
+    $receipt.marker.runId = $workspaceCustomerId
+    $script:arcView.output = $receipt | ConvertTo-Json -Depth 5 -Compress
+    Assert-Rejected { Wait-CheckoutArcCommand (Get-CheckoutState) } 'same-run receipt'
+    Assert-Test ($null -ne $script:persisted.pendingArcCommand) 'Mismatched evidence must retain pending intent.'
+    $receipt.marker.runId = $subscription
+    if ($isReset) {
+        $receipt.marker.recoveryReason = 'repair'
+        $receipt.marker.recoveredBy = $script:persisted.outputs.srePrincipalId
+        $script:arcView.output = $receipt | ConvertTo-Json -Depth 5 -Compress
+        $copy = Get-CheckoutState
+        Complete-CheckoutServiceCommand -State $copy -Command $copy.pendingArcCommand -View $script:arcView
+        Assert-Test ($copy.activeFault.phase -ceq 'verify-recovery') `
+            'An idempotent reset after same-run SRE repair must preserve recovery attribution and require Ready.'
+        $receipt.marker.recoveryReason = 'reset'
+        $receipt.marker.recoveredBy = $subscription
+    }
+    $script:arcView.output = $receipt | ConvertTo-Json -Depth 5 -Compress
+    $null = Wait-CheckoutArcCommand (Get-CheckoutState)
+    $expectedPhase = if ($isReset) { 'verify-recovery' } else { 'injected' }
+    Assert-Test ($null -eq $script:persisted.pendingArcCommand -and
+        $script:persisted.activeFault.phase -ceq $expectedPhase -and $script:writes.Count -eq $before) `
+        'Delayed completion must atomically finalize the exact fault phase without another Azure write or claiming recovery.'
+}
 New-TestState
 $null = Invoke-CheckoutArcCommand (Get-CheckoutState) -Operation 'probe' -Script "set -eu`r`nprintf checkout-arc-probe-ok"
 Assert-Test ($script:persisted.arcProbeVerified) 'Successful probes must finalize their own state gate.'
@@ -823,6 +907,8 @@ function Test-AlertsOnlyUp {
     $script:frontendPublishes = 0
     $script:estateDeployments = 0
     $script:upAlertFailure = $false
+    $script:preflightFailure = $false
+    $script:preflights = 0
     $script:rejectSreCalls = $true
     function Test-Path {
         param($LiteralPath)
@@ -842,13 +928,26 @@ function Test-AlertsOnlyUp {
         if ($script:upAlertFailure) { throw 'Synthetic alert propagation exhausted.' }
     }
     function Invoke-TokenRequest { throw 'Alerts-only Up must not configure subscription Monitor settings.' }
+    function Assert-CheckoutFreshDeploymentHistory { }
     $script:upOutputs = Copy-TestValue $script:persisted.outputs
     function Invoke-Az {
         param($Arguments, $TimeoutSeconds)
         switch ("$($Arguments[0]) $($Arguments[1])") {
-            'account show' { return @{ tenantId = $subscription } }
+            'account show' { return @{ tenantId = $subscription; user = @{ type = 'user' } } }
+            'account get-access-token' {
+                $claims = @{ tid = $subscription; aud = 'https://management.azure.com/'
+                    oid = '33333333-3333-3333-3333-333333333333' }
+                return @{ accessToken = "synthetic.$(ConvertTo-RetailGuestPayload $claims).synthetic" }
+            }
             'group exists' { return $false }
             'deployment sub' {
+                if ($Arguments[2] -ceq 'validate') {
+                    $script:preflights++
+                    Assert-Test ('Provider' -in $Arguments -and $TimeoutSeconds -eq 300) `
+                        'Preflight must use provider validation with a bounded timeout.'
+                    if ($script:preflightFailure) { throw 'Synthetic regional quota refusal.' }
+                    return
+                }
                 $script:estateDeployments++
                 $script:deployParameters = $Arguments
                 $outputs = @{}
@@ -858,6 +957,16 @@ function Test-AlertsOnlyUp {
             default { throw "Unexpected Up Azure command $Arguments" }
         }
     }
+    $result = Invoke-Up -ValidateOnly
+    Assert-Test ($result.validation -ceq 'Passed' -and $script:estateDeployments -eq 0 -and
+        $script:frontendPublishes -eq 0) 'Standalone preflight must not deploy or publish.'
+    $script:preflightFailure = $true
+    $savedBefore = $script:persisted | ConvertTo-Json -Depth 30 -Compress
+    Assert-Rejected { Invoke-Up } 'Synthetic regional quota refusal'
+    Assert-Test ($script:estateDeployments -eq 0 -and
+        ($script:persisted | ConvertTo-Json -Depth 30 -Compress) -ceq $savedBefore) `
+        'A failed regional preflight must not write ownership state or deploy resources.'
+    $script:preflightFailure = $false
     $result = Invoke-Up
     Assert-Test ($result.alertsOnly -eq $true -and $script:persisted.alertsOnly -eq $true -and
         -not $script:persisted.ownsMonitorSettings) 'Up must persist alerts-only without taking ownership of Monitor settings.'

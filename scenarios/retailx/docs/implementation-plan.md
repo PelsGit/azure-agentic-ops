@@ -86,6 +86,22 @@ bicep build .\scenarios\retailx\infra\checkout\arc.bicep --stdout > $null
 bicep build .\scenarios\retailx\infra\checkout\latency-alert.bicep --stdout > $null
 ```
 
+### Lifecycle hardening evidence (2026-12-01)
+
+Provider preflight, persisted-region resolution and delayed Arc reconciliation
+have focused offline deployment/lifecycle tests. Live validation of the feature
+branch passed full-template provider preflight in Italy North, with no resource
+group or ownership manifest created. Temporary preflight key/lock files were
+removed afterward. This validates eligibility, not available or reserved capacity.
+
+On the existing Italy North environment, `ObserveArc` without a region flag read
+the original completed service injection, finalized its same-run journal and
+did not resubmit it. The subsequent common `Ready` gate passed with no blockers,
+both routes primary, 98 fresh checkout samples per country, and p95 below 100 ms.
+No new fault, repair, approval or full redeployment/teardown rehearsal was
+performed for these script changes. The native approval-card redaction behavior
+is external to this repository; guidance was clarified, not the portal changed.
+
 The root Python configuration discovers shared layout contracts and Retailx
 checkout tests. The optional incident assistant retains its independent
 Azure-hosted evaluation lifecycle; a source move does not establish new live
