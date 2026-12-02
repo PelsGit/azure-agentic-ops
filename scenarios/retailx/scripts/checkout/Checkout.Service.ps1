@@ -1,4 +1,39 @@
 #Requires -Version 7.2
+function Complete-CheckoutServiceCommand {
+    param([Parameter(Mandatory)][hashtable]$State,
+        [Parameter(Mandatory)][hashtable]$Command,
+        [Parameter(Mandatory)][hashtable]$View)
+    $fault = $State.activeFault
+    if (-not $fault -or $fault.scenario -cne 'service' -or
+        -not $Command.id.StartsWith("$($State.outputs.arcMachineId)/runCommands/", [StringComparison]::OrdinalIgnoreCase) -or
+        ($Command['ownerToken'] -and $Command.ownerToken -cne $State.ownerToken) -or
+        ($Command['runId'] -and $Command.runId -cne $fault.runId) -or
+        ($Command['originalActor'] -and $Command.originalActor -cne $fault.actor)) {
+        throw 'Arc service command does not match the owned active fault; retain the pending command and reconcile.'
+    }
+    try { $receipt = $View.output | ConvertFrom-Json -AsHashtable -ErrorAction Stop }
+    catch [ArgumentException] { throw 'Arc service command receipt is invalid JSON; retain the pending command and reconcile.' }
+    $isReset = $Command.action -ceq 'service-reset'
+    $expectedPhase = if ($isReset) { 'recovered' } else { 'fault-active' }
+    if ($receipt -isnot [hashtable] -or $receipt['schemaVersion'] -ne 1 -or
+        $receipt['event'] -cne 'checkout-service-observation' -or
+        $receipt['ownerToken'] -cne $State.ownerToken -or
+        $receipt['service'] -cne 'retailtx-price-primary.service' -or
+        $receipt['active'] -isnot [bool] -or $receipt.active -ne $isReset -or
+        $receipt['healthy'] -isnot [bool] -or $receipt.healthy -ne $isReset -or
+        -not $receipt['marker'] -or $receipt.marker['runId'] -cne $fault.runId -or
+        $receipt.marker['actor'] -cne $fault.actor -or
+        $receipt.marker['scenario'] -cne 'service' -or $receipt.marker['phase'] -cne $expectedPhase -or
+        ($isReset -and -not (
+            ($receipt.marker['recoveryReason'] -ceq 'reset' -and
+                $receipt.marker['recoveredBy'] -ceq $Command['actor']) -or
+            ($receipt.marker['recoveryReason'] -ceq 'repair' -and
+                $receipt.marker['recoveredBy'] -ceq $State.outputs.srePrincipalId)))) {
+        throw 'Arc executed the service command, but its same-run receipt does not match the requested action; retain the pending command and reconcile.'
+    }
+    $fault.phase = if ($isReset) { 'verify-recovery' } else { 'injected' }
+}
+
 function Install-CheckoutServiceController {
     param([Parameter(Mandatory)][hashtable]$State)
     if ($State.pendingArcCommand) { throw 'An Arc command is unsettled. Use ObserveArc; do not submit another.' }
@@ -48,7 +83,7 @@ function Invoke-CheckoutServiceAction {
     $json = $Request | ConvertTo-Json -Compress
     if ($json.Contains("'")) { throw 'Unexpected character in fixed controller request.' }
     Invoke-CheckoutArcCommand $State -Operation "service-$($Request.action)" `
-        -Script "python3 /opt/retailtx-checkout/service_control.py '$json'"
+        -Script "python3 /opt/retailtx-checkout/service_control.py '$json'" -ServiceRequest $Request
 }
 
 function Get-CheckoutServiceInstruction {

@@ -8,6 +8,8 @@ $repository = Split-Path -Parent $PSScriptRoot
 $groupName = 'rg-retailtx-checkout-demo01-swedencentral'
 $Location = 'swedencentral'
 $statePath = 'mock-state-only'
+$EnvironmentName = 'demo01'
+$deploymentName = 'retailtx-checkout-demo01'
 $state = @{
     ownerToken = 'synthetic-owner'
     outputs = @{
@@ -175,5 +177,25 @@ Reset-Test
 $script:owner = 'another-owner'
 Assert-Failure 'ownership mismatch'
 Assert-Test ($script:attempts -eq 0) 'Foreign ownership must fail before any deployment.'
+
+$previous = @{ environmentName = 'demo01'; resourceGroupName = 'rg-retailtx-checkout-demo01-italynorth' }
+Assert-Test ((Resolve-CheckoutLocation -Previous $previous) -ceq 'italynorth') `
+    'Legacy manifests must resolve their saved region without another location flag.'
+Assert-Test ((Resolve-CheckoutLocation -Requested 'spaincentral') -ceq 'spaincentral') `
+    'Fresh deployments must accept an explicitly selected region.'
+$failure = $null
+try { $null = Resolve-CheckoutLocation -Previous $previous -Requested 'swedencentral' } catch { $failure = $_ }
+Assert-Test ($failure -and $failure.Exception.Message.Contains('before changing regions')) `
+    'An explicit region conflict must fail before touching another resource group.'
+$previous.location = 'francecentral'
+$failure = $null
+try { $null = Resolve-CheckoutLocation -Previous $previous } catch { $failure = $_ }
+Assert-Test ($failure -and $failure.Exception.Message.Contains('inconsistent')) 'Conflicting saved regions must fail closed.'
+
+function Invoke-Az { @(@{ name = 'checkout-oba-reader-demo01' }) }
+$failure = $null
+try { Assert-CheckoutFreshDeploymentHistory } catch { $failure = $_ }
+Assert-Test ($failure -and $failure.Exception.Message.Contains('without a matching ownership manifest')) `
+    'Stale receipt collisions must be detected before provisioning, not first discovered during teardown.'
 
 [pscustomobject]@{ checks = $script:checks; result = 'Passed (mocked Azure; no resource changes)' }

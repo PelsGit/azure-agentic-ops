@@ -23,6 +23,17 @@ $payload = ConvertTo-RetailGuestPayload @{ value = $value }
 $decoded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payload)) | ConvertFrom-Json
 Assert-Test ($decoded.value -ceq $value) 'Guest payload must preserve data without shell interpretation.'
 
+$module = Get-Module Azure.Common
+foreach ($case in @(
+    @{ diagnostic = 'InternalSubscriptionIsOverQuotaForSku B1 App Service instances synthetic-secret'; expected = 'not Compute VM family quota' },
+    @{ diagnostic = 'No available instances to satisfy this request synthetic-secret'; expected = 'capacity unavailable' },
+    @{ diagnostic = 'Unrecognized provider failure synthetic-secret'; expected = 'error payload were withheld' }
+)) {
+    $message = & $module { param($Diagnostic) Get-RetailAzureFailureMessage -Operation 'deployment sub' -Diagnostic $Diagnostic } $case.diagnostic
+    Assert-Test ($message.Contains($case.expected) -and -not $message.Contains('synthetic-secret')) `
+        'CLI failures must distinguish regional quota/capacity without leaking raw diagnostics.'
+}
+
 $tenant = [guid]'11111111-1111-1111-1111-111111111111'
 $actor = '22222222-2222-2222-2222-222222222222'
 $claims = @{ tid = $tenant.ToString(); oid = $actor; aud = 'https://management.azure.com/' }

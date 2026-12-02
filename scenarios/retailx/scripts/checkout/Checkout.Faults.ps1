@@ -15,14 +15,29 @@ function Get-CheckoutRouteSettings {
 function Get-CheckoutRecoveryBoundary {
     param([hashtable]$State, [hashtable]$Settings, $Routes, [hashtable]$Service)
     $fault = $State.activeFault
-    if ($fault.phase -notin @('injected', 'verify-recovery')) {
+    if ($fault.phase -notin @('injected', 'verify-recovery', 'admission-failed')) {
         throw 'Fault admission outcome is unsettled; use its exact Undo before reuse.'
     }
     if ($Settings['PRICE_ROUTE_BE'] -cne 'primary' -or $Settings['PRICE_ROUTE_NL'] -cne 'primary' -or
         -not $Routes -or $Routes.BE -cne 'primary' -or $Routes.NL -cne 'primary') {
         throw 'Recovery is not confirmed by both ARM settings and the running application.'
     }
-    if ($fault.scenario -eq 'service') {
+    if ($fault.scenario -eq 'service' -and $fault.phase -ceq 'admission-failed' -and
+        (-not $Service -or -not $Service.marker -or $Service.marker.runId -cne $fault.runId)) {
+        $last = $State['lastArcCommand']
+        if (-not $Service -or -not $Service.active -or -not $Service.healthy -or
+            ($Service.marker -and $Service.marker.phase -cne 'recovered') -or
+            -not $last -or $last.action -cne 'service-fault' -or $last.runId -cne $fault.runId -or
+            $last.result.executionState -notin @('Failed', 'TimedOut', 'Canceled', 'Succeeded') -or
+            ($last.result.executionState -ceq 'Succeeded' -and $last.result.exitCode -eq 0) -or
+            -not $last.result['endTime']) {
+            throw 'Failed fault admission is not proven side-effect-free. Retain intent; inspect service evidence or use the exact Undo.'
+        }
+        $boundary = [DateTimeOffset]$last.result.endTime
+        if ([DateTimeOffset]$Service.observedAtUtc -lt $boundary) {
+            throw 'Service evidence predates the failed admission. Wait for fresh observations and rerun Ready.'
+        }
+    } elseif ($fault.scenario -eq 'service') {
         if (-not $Service -or -not $Service.active -or -not $Service.healthy -or
             -not $Service.marker -or $Service.marker.phase -cne 'recovered' -or
             $Service.marker.runId -cne $fault.runId -or $Service.marker.actor -cne $fault.actor -or
@@ -105,7 +120,8 @@ function Invoke-CheckoutFault {
         $request = @{ action = $(if ($Undo) { 'reset' } else { 'fault' })
             ownerToken = $state.ownerToken; runId = $fault.runId; actor = $actor }
         if (-not $Undo) { $request.startBeforeUtc = [DateTimeOffset]::UtcNow.AddSeconds(150).ToString('o') }
-        $null = Invoke-CheckoutServiceAction $state $request
+        $result = Invoke-CheckoutServiceAction $state $request
+        if ($state.pendingArcCommand) { return $result }
     } else {
         $settings = if ($Undo) { @('PRICE_ROUTE_BE=primary', 'ROUTE_CHANGE_REF=baseline') }
         else { @('PRICE_ROUTE_BE=legacy', "ROUTE_CHANGE_REF=$($fault.changeRef)") }

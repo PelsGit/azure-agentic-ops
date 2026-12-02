@@ -9,7 +9,10 @@ checks fresh telemetry and configuration. Inject/Undo control the manual-lifetim
 ConfigureReadiness (re)applies only the readiness brief. Down removes everything owned.
 Up -AlertsOnly creates a latency-only workbook/alert environment without autonomous agents.
 .PARAMETER Action
-Up, Ready, Inject, Undo, Down, ProbeArc, ObserveArc, PrepareArc, ConfigureFollowUp or ConfigureReadiness.
+Preflight, Up, Ready, Inject, Undo, Down, ProbeArc, ObserveArc, PrepareArc, ConfigureFollowUp or ConfigureReadiness.
+.PARAMETER Location
+Region for a fresh environment (default swedencentral). Later commands use the saved region.
+An explicit different region is rejected until owned teardown completes.
 .PARAMETER WithArc
 Use the evaluation-only Arc-on-Azure backend on a fresh deployment.
 .PARAMETER AlertsOnly
@@ -30,10 +33,10 @@ ConfigureFollowUp: exact SRE Agent GitHub connector tool names the investigator 
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
 param(
-    [Parameter(Mandatory, Position = 0)][ValidateSet('Up', 'Ready', 'Inject', 'Undo', 'Down', 'ProbeArc', 'ObserveArc', 'PrepareArc', 'ConfigureFollowUp', 'ConfigureReadiness')][string]$Action,
+    [Parameter(Mandatory, Position = 0)][ValidateSet('Preflight', 'Up', 'Ready', 'Inject', 'Undo', 'Down', 'ProbeArc', 'ObserveArc', 'PrepareArc', 'ConfigureFollowUp', 'ConfigureReadiness')][string]$Action,
     [Parameter(Mandatory)][guid]$SubscriptionId,
     [string]$EnvironmentName = 'checkout01',
-    [string]$Location = 'swedencentral',
+    [ValidatePattern('^[a-z][a-z0-9]+$')][string]$Location,
     [string]$AlertEmail = $env:RETAILTX_ALERT_EMAIL,
     [switch]$WithArc,
     [switch]$AlertsOnly,
@@ -57,11 +60,19 @@ Assert-RetailEnvironmentName $EnvironmentName
 $repository = Split-Path -Parent $PSScriptRoot
 $repositoryRoot = Split-Path -Parent (Split-Path -Parent $repository)
 $subscription = $SubscriptionId.ToString()
-$groupName = "rg-retailtx-checkout-$EnvironmentName-$Location"
 $deploymentName = "retailtx-checkout-$EnvironmentName"
 $customAgentName = "retailtx-checkout-$EnvironmentName"
 $stateDirectory = Join-Path $repositoryRoot ".azure\$EnvironmentName"
 $statePath = Join-Path $stateDirectory 'checkout-state.json'
+$previousLocationState = if (Test-Path -LiteralPath $statePath) {
+    Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
+}
+if ($previousLocationState -and ($previousLocationState.subscriptionId -ine $subscription -or
+    $previousLocationState.environmentName -cne $EnvironmentName)) {
+    throw 'Saved state belongs to another subscription or environment.'
+}
+$Location = Resolve-CheckoutLocation -Previous $previousLocationState -Requested $Location
+$groupName = "rg-retailtx-checkout-$EnvironmentName-$Location"
 $monitorSettingsUri = "https://management.azure.com/subscriptions/$subscription/providers/Microsoft.Monitor/settings/default?api-version=2025-06-03-preview"
 
 function Invoke-Az {
@@ -298,13 +309,16 @@ function Get-CheckoutLatency {
 }
 
 function Invoke-Up {
-    if (-not $PSCmdlet.ShouldProcess($groupName, 'Deploy the checkout environment')) { return }
+    param([switch]$ValidateOnly)
+    if (-not $ValidateOnly -and -not $PSCmdlet.ShouldProcess($groupName, 'Deploy the checkout environment')) { return }
     if (-not $AlertEmail -or $AlertEmail -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') {
         throw 'Provide -AlertEmail or RETAILTX_ALERT_EMAIL for the alert action group.'
     }
     $account = Invoke-Az @('account', 'show')
-    $adminObjectId = (& az ad signed-in-user show --query id -o tsv --only-show-errors)
-    if ($LASTEXITCODE -ne 0 -or -not ($adminObjectId -as [guid])) { throw 'Could not resolve the signed-in presenter object ID.' }
+    if ($account.user.type -cne 'user') { throw 'A signed-in human presenter is required for deployment.' }
+    $credentials = Invoke-Az @('account', 'get-access-token', '--resource', 'https://management.azure.com/')
+    try { $adminObjectId = Get-RetailTokenActor -AccessToken $credentials.accessToken -TenantId $account.tenantId }
+    finally { $credentials = $null }
     $null = New-Item -ItemType Directory -Force -Path $stateDirectory
     $keyPath = Join-Path $stateDirectory 'dc1_ed25519'
     if (-not (Test-Path -LiteralPath "$keyPath.pub")) {
@@ -312,6 +326,7 @@ function Invoke-Up {
         if ($LASTEXITCODE -ne 0) { throw 'ssh-keygen failed.' }
     }
     $previous = if (Test-Path -LiteralPath $statePath) { Get-CheckoutState } else { $null }
+    if (-not $previous) { Assert-CheckoutFreshDeploymentHistory }
     if (Invoke-Az @('group', 'exists', '--name', $groupName)) {
         $existingGroup = Invoke-Az @('group', 'show', '--name', $groupName)
         if (-not $previous -or $existingGroup.tags.ownerToken -cne $previous.ownerToken -or
@@ -341,18 +356,12 @@ function Invoke-Up {
         arcRoleName = $null; arcAssignmentName = $null; arcRoleId = $null; arcAssignmentId = $null
         activeFault = $null; controllerInstalled = $false; outputs = @{}
         subscriptionId = $subscription; tenantId = $account.tenantId
-        environmentName = $EnvironmentName; resourceGroupName = $groupName; ownsMonitorSettings = $ownsSettings
+        environmentName = $EnvironmentName; resourceGroupName = $groupName; location = $Location; ownsMonitorSettings = $ownsSettings
     } }
     if ($previous -and $enableArc -ne $previous.enableArc) {
         throw 'Arc is selected at fresh deployment. Do not change the guest control plane in place.'
     }
-    $state.phase = 'deploying'
-    $state.alertsOnly = $alertsOnlyMode
-    $state.updatedAt = [DateTimeOffset]::UtcNow.ToString('o')
-    $state.ownsMonitorSettings = $ownsSettings
-    Save-RetailState $state $statePath
-    Write-Information 'Deploying Bicep (about 10-15 minutes)...' -InformationAction Continue
-    $deployment = Invoke-Az @('deployment', 'sub', 'create', '--name', $deploymentName, '--location', $Location,
+    $deploymentArguments = @('--name', $deploymentName, '--location', $Location,
         '--template-file', (Join-Path $repository 'infra\checkout\main.bicep'),
         '--parameters', "environmentName=$EnvironmentName", "location=$Location", "alertEmail=$AlertEmail",
         "adminObjectId=$adminObjectId", "adminPublicKey=$((Get-Content -LiteralPath "$keyPath.pub" -Raw).Trim())",
@@ -362,7 +371,21 @@ function Invoke-Up {
         "bootstrapArc=$($bootstrapArc.ToString().ToLowerInvariant())",
         "onboardingClientId=$($state.outputs['onboardingClientId'])",
         "createMonitorSettings=$($ownsSettings.ToString().ToLowerInvariant())",
-        "expiresAt=$([DateTimeOffset]::UtcNow.AddDays($RetentionDays).ToString('yyyy-MM-dd'))") -TimeoutSeconds 3000
+        "expiresAt=$([DateTimeOffset]::UtcNow.AddDays($RetentionDays).ToString('yyyy-MM-dd'))")
+    Write-Information "Checking provider eligibility in $Location (no resources deployed; capacity is not reserved)..." -InformationAction Continue
+    $null = Invoke-Az (@('deployment', 'sub', 'validate', '--validation-level', 'Provider') + $deploymentArguments) -TimeoutSeconds 300
+    if ($ValidateOnly) {
+        return [pscustomobject]@{ location = $Location; validation = 'Passed'; capacity = 'Not reserved or guaranteed'
+            next = 'Run Up with this Location and the same options. No environment ownership state was created.' }
+    }
+    $state.phase = 'deploying'
+    $state.location = $Location
+    $state.alertsOnly = $alertsOnlyMode
+    $state.updatedAt = [DateTimeOffset]::UtcNow.ToString('o')
+    $state.ownsMonitorSettings = $ownsSettings
+    Save-RetailState $state $statePath
+    Write-Information 'Deploying Bicep (about 10-15 minutes)...' -InformationAction Continue
+    $deployment = Invoke-Az (@('deployment', 'sub', 'create') + $deploymentArguments) -TimeoutSeconds 3000
     $outputs = @{}
     foreach ($key in $deployment.properties.outputs.Keys) { $outputs[$key] = $deployment.properties.outputs[$key].value }
     $state.outputs = $outputs
@@ -398,7 +421,8 @@ function Invoke-PrepareArc {
     if ($PSCmdlet.ShouldProcess($state.outputs.arcMachineId, 'Ensure the guarded service controller is prepared')) {
         $alreadyPrepared = $state['controllerInstalled'] -eq $true
         if (-not $state['arcMonitoringConfigured']) { Initialize-CheckoutArc $state }
-        $null = Install-CheckoutServiceController $state
+        $result = Install-CheckoutServiceController $state
+        if ($state.pendingArcCommand) { return $result }
         Set-SreConfiguration $state
         New-CheckoutArcPreparationResult -State $state -Action PrepareArc -AlreadyPrepared:$alreadyPrepared
     }
@@ -458,7 +482,10 @@ function Invoke-Ready {
     $latency = Get-CheckoutLatency $state -After $after
     foreach ($country in @('BE', 'NL')) {
         $row = $latency[$country]
-        if (-not $row -or $row.n -lt 5) { $blockers.Add("No fresh $country checkout telemetry (need 5 in 5 minutes, after recovery when a fault is recorded).") }
+        if (-not $row -or $row.n -lt 5) {
+            $count = if ($row) { $row.n } else { 0 }
+            $blockers.Add("Only $count fresh $country checkout samples (need 5 in 5 minutes, after recovery when a fault is recorded). Wait for traffic and ingestion, then rerun Ready; do not reinject.")
+        }
         else {
             if ($row.p95 -ge 500) { $blockers.Add("$country checkout p95 is $($row.p95) ms; baseline should be below 500 ms.") }
             if ($row.failures -gt 0 -or $row.primaryCount -ne $row.n) { $blockers.Add("$country still has failed or non-primary checkouts in the observation window.") }
@@ -523,12 +550,17 @@ function Invoke-Ready {
     }
     if ($state.schemaVersion -eq 2 -and $state.activeFault -and $blockers.Count -eq 0) {
         if ($state.activeFault.scenario -eq 'service' -and
+            $state.activeFault.phase -cne 'admission-failed' -and
             (-not $service -or -not $service.marker -or $service.marker.runId -cne $state.activeFault.runId -or
                 $service.marker.actor -cne $state.activeFault.actor)) {
             $blockers.Add('Healthy service evidence does not match the current fault run.')
-        } elseif (-not $after -or $state.activeFault.phase -notin @('injected', 'verify-recovery')) {
+        } elseif (-not $after -or $state.activeFault.phase -notin @('injected', 'verify-recovery', 'admission-failed')) {
             $blockers.Add('Fault admission outcome is unsettled; use its exact Undo before reuse.')
         } else {
+            if ($state.activeFault.phase -ceq 'admission-failed' -and
+                (-not $service.marker -or $service.marker.runId -cne $state.activeFault.runId)) {
+                $state.activeFault.outcome = 'AdmissionNotApplied'
+            }
             $state.lastFault = $state.activeFault
             $state.activeFault = $null
             Save-RetailState $state $statePath
@@ -607,6 +639,7 @@ try {
     $operationLock = [IO.File]::Open((Join-Path $stateDirectory 'checkout-operation.lock'),
         [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 switch ($Action) {
+    'Preflight' { Invoke-Up -ValidateOnly }
     'Up' { Invoke-Up }
     'Ready' { Invoke-Ready }
     'Inject' { Invoke-CheckoutFault }
@@ -616,7 +649,7 @@ switch ($Action) {
         $state = Get-CheckoutState
         if (-not $state.enableArc) { throw 'This deployment has no Arc host.' }
         if ($PSCmdlet.ShouldProcess($state.outputs.arcMachineId, 'Run a read-only Arc delivery probe')) {
-            $null = Invoke-CheckoutArcCommand $state -Operation 'probe' -Script @'
+            $result = Invoke-CheckoutArcCommand $state -Operation 'probe' -Script @'
 set -eu
 test -f /var/lib/retailtx-checkout/arc-bootstrap-complete
 ! systemctl is-active --quiet walinuxagent
@@ -624,14 +657,21 @@ systemctl is-active retailtx-price-primary
 curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8080/health
 printf '\ncheckout-arc-probe-ok\n'
 '@
+            if ($state.pendingArcCommand) { $result; break }
             New-CheckoutArcPreparationResult -State $state -Action ProbeArc
         }
     }
     'ObserveArc' {
         $state = Get-CheckoutState
+        if (-not $state.pendingArcCommand) {
+            [pscustomobject]@{ status = 'NoPendingCommand'; nextAction = 'Ready'
+                next = 'No command was submitted. Run Ready to determine any remaining preparation or recovery blockers.' }
+            break
+        }
         $operation = if ($state.pendingArcCommand) { $state.pendingArcCommand.action } else { '' }
         $view = Wait-CheckoutArcCommand $state
-        if ($operation -in @('probe', 'install-controller')) {
+        if ($state.pendingArcCommand) { $view }
+        elseif ($operation -in @('probe', 'install-controller')) {
             $step = if ($operation -ceq 'probe') { 'ProbeArc' } else { 'PrepareArc' }
             New-CheckoutArcPreparationResult -State $state -Action $step
         } else { $view }

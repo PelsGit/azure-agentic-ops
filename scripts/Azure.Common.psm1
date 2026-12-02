@@ -33,6 +33,20 @@ function Get-RetailTokenActor {
     return ([guid]$claims.oid).ToString()
 }
 
+function Get-RetailAzureFailureMessage {
+    param([string]$Operation, [string]$Diagnostic)
+    if ($Diagnostic.Contains('InternalSubscriptionIsOverQuotaForSku')) {
+        $hint = if ($Diagnostic.Contains('B1 App Service instances')) {
+            ' Check regional B1 App Service instance quota, not Compute VM family quota.'
+        } else { '' }
+        return "Azure CLI failed: $Operation (InternalSubscriptionIsOverQuotaForSku). The subscription lacks quota for a requested SKU in this region.$hint No automatic retry or region change was performed."
+    }
+    if ($Diagnostic.Contains('No available instances to satisfy this request')) {
+        return "Azure CLI failed: $Operation (App Service capacity unavailable). Regional capacity could not be allocated. Preserve ownership state; inspect the deployment before retrying or cleaning up. No automatic retry was performed."
+    }
+    return "Azure CLI failed: $Operation. Inspect Azure operation status and local Azure CLI command logs; arguments and error payload were withheld."
+}
+
 function Invoke-RetailAzure {
     <#
     .SYNOPSIS
@@ -86,8 +100,10 @@ function Invoke-RetailAzure {
                 throw [TimeoutException]::new("Azure CLI timed out after $TimeoutSeconds seconds: $operation. An Azure operation may still be in progress.")
             }
             $result = $stdout.GetAwaiter().GetResult()
-            $null = $stderr.GetAwaiter().GetResult()
-            if ($process.ExitCode -ne 0) { throw "Azure CLI failed: $operation. Inspect Azure operation status; arguments and error payload were withheld." }
+            $diagnostic = $stderr.GetAwaiter().GetResult()
+            if ($process.ExitCode -ne 0) {
+                throw (Get-RetailAzureFailureMessage -Operation $operation -Diagnostic $diagnostic)
+            }
         } finally { $process.Dispose() }
     } else {
         $result = & $executable @prefix @Arguments --subscription $SubscriptionId.ToString() --only-show-errors --output json

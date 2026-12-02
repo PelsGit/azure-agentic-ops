@@ -333,7 +333,9 @@ and an account that can create resource groups and role assignments.
 
 ```powershell
 $sub = '<subscription-id>'
-.\scenarios\retailx\scripts\Invoke-CheckoutDemo.ps1 Up -SubscriptionId $sub -EnvironmentName checkout01 -WithArc -AlertEmail '<alert-recipient>'
+$region = 'italynorth' # Example candidate, not a capacity guarantee.
+.\scenarios\retailx\scripts\Invoke-CheckoutDemo.ps1 Preflight -SubscriptionId $sub -EnvironmentName checkout01 -Location $region -WithArc -AlertEmail '<alert-recipient>'
+.\scenarios\retailx\scripts\Invoke-CheckoutDemo.ps1 Up -SubscriptionId $sub -EnvironmentName checkout01 -Location $region -WithArc -AlertEmail '<alert-recipient>'
 .\scenarios\retailx\scripts\Invoke-CheckoutDemo.ps1 ProbeArc -SubscriptionId $sub -EnvironmentName checkout01
 .\scenarios\retailx\scripts\Invoke-CheckoutDemo.ps1 PrepareArc -SubscriptionId $sub -EnvironmentName checkout01
 .\scenarios\retailx\scripts\Invoke-CheckoutDemo.ps1 Ready -SubscriptionId $sub -EnvironmentName checkout01
@@ -353,6 +355,10 @@ $sub = '<subscription-id>'
   including the break-glass SSH key). Re-running Up is blocked during a fault
   or unknown Arc operation. In Arc mode it removes the temporary onboarding
   identity after registration and applies Arc monitoring/command permissions.
+  `Preflight` validates the full template with Azure providers without
+  provisioning. `Up` performs the same check before saving new ownership state.
+  Neither reserves capacity. Later operations infer the persisted region;
+  explicit conflicts fail before accessing a differently named resource group.
 - **ProbeArc** is a read-only delivery/posture gate, not remediation.
   **PrepareArc** installs the immutable controller only after that gate passes.
   Skipping preparation fails Ready. These explicit steps keep an enrollment
@@ -373,6 +379,9 @@ $sub = '<subscription-id>'
   **that same command**, never rerun preparation or delete its journal to
   bypass it. Observing a successful probe or installation also records the
   completed setup flag, so the original caller need not be replayed.
+  Observation-window expiry returns `status=Pending` with the exact next
+  observation command. A completed service injection or reset also finalizes its
+  same-run local phase; it does not mark the environment recovered or ready.
 - **Ready** requires fresh BE and NL telemetry with p95 below 500 ms, both
   routes on `primary`, the alert enabled, the SRE Agent Running in Review mode,
   correct response plans, investigator instructions, explicit CLI-only tools
