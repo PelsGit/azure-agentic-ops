@@ -7,6 +7,12 @@ containment and focus return to the exact opener. Small screens scroll the SVG
 inside the panel while explanations and buttons stack below it. Optional
 direction animation respects reduced motion; it is not live traffic.
 
+Choose **Slow checkout** or **Service unavailable** and a numbered step to
+illustrate the incident on the same diagram. Purple highlights and step text
+are illustrative, not live status; the existing path labels and evidence remain
+separate browser observations. **Live overview** clears the highlights.
+Walkthrough controls never inject faults, execute repairs or approve actions.
+
 ## Topology and incident evidence
 
 The customer path is browser -> Azure App Service checkout -> a per-country

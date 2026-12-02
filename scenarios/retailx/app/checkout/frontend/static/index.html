@@ -84,6 +84,19 @@
     <p id="architecture-intro">Explore services and information flows. Moving dashes illustrate direction, not live traffic. Evidence comes from this browser only; infrastructure causes are not confirmed.</p>
     <p id="architecture-variant" class="architecture-caption">Hybrid checkout / optional operations shown explicitly</p>
     <div class="architecture-toolbar"><button id="architecture-motion" type="button" aria-pressed="false">Animate selected flow</button><span>Solid: request path. Dashed: telemetry / operations.</span></div>
+    <section class="architecture-walkthrough" aria-label="Illustrative incident walkthrough">
+      <div class="architecture-walkthrough-controls" role="group" aria-label="Choose an incident walkthrough">
+        <strong>Incident walkthrough:</strong>
+        <button id="walkthrough-latency" type="button" aria-pressed="false">Slow checkout · Belgium</button>
+        <button id="walkthrough-service" type="button" aria-pressed="false">Service unavailable · BE + NL</button>
+        <button id="walkthrough-live" type="button" aria-pressed="true">Live overview</button>
+      </div>
+      <div id="walkthrough-story" hidden>
+        <p>Illustration only: purple highlights are not live. These controls never inject faults or approve repairs; path labels remain browser evidence.</p>
+        <div id="walkthrough-steps" class="architecture-walkthrough-controls" role="group" aria-label="Walkthrough step"></div>
+        <p id="walkthrough-description" class="architecture-walkthrough-description" role="status" aria-live="polite"></p>
+      </div>
+    </section>
     <div class="architecture-layout"><div><div class="architecture-scroll" tabindex="0" role="region" aria-label="Architecture diagram, scroll horizontally on small screens"><svg id="architecture-svg" viewBox="0 0 900 410" role="group" aria-label="Interactive service architecture"></svg></div><div id="architecture-choices" class="architecture-choices" role="group" aria-label="Select a service or information flow"></div></div><aside class="architecture-detail"><h3 id="architecture-detail-title">Explore the flow</h3><p id="architecture-detail">Choose a service or flow to learn more.</p><div id="architecture-evidence" role="status" aria-live="polite"></div></aside></div>
     <p class="architecture-credit">Azure service icons: Microsoft, <a href="https://learn.microsoft.com/azure/architecture/icons/" target="_blank" rel="noopener noreferrer">Azure Architecture Center</a>. Used only in this architecture diagram.</p>
   </dialog>

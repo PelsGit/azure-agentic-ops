@@ -99,6 +99,29 @@ async function architectureTests() {
       for (const callback of env.timers.values()) callback();
       assert.equal(node.classes.has("slow"), false);
       assert.match(evidence(), /Stale evidence/);
+      if (variant === "hybrid") {
+        const be = svg.children.find((item) => item.attributes["data-item"] === "belgium");
+        const nl = svg.children.find((item) => item.attributes["data-item"] === "netherlands");
+        env.get("walkthrough-latency").events.click();
+        assert.equal(env.get("walkthrough-story").hidden, false);
+        assert.equal(env.get("architecture-dialog").classes.has("walkthrough-active"), true);
+        assert.match(env.get("walkthrough-description").textContent, /Belgian/);
+        env.get("walkthrough-steps").children[2].events.click();
+        assert.match(env.get("walkthrough-description").textContent, /legacy/);
+        assert.equal(be.classes.has("story-focus"), true);
+        assert.equal(nl.classes.has("story-focus"), false);
+        assert.match(evidence(), /Stale evidence/);
+        env.get("walkthrough-service").events.click();
+        env.get("walkthrough-steps").children[3].events.click();
+        assert.match(env.get("walkthrough-description").textContent, /Belgian and Dutch/);
+        assert.equal(be.classes.has("story-focus"), true);
+        assert.equal(nl.classes.has("story-focus"), true);
+        env.get("walkthrough-live").events.click();
+        assert.equal(env.get("walkthrough-story").hidden, true);
+        assert.equal(env.get("architecture-dialog").classes.has("walkthrough-active"), false);
+        assert.equal(be.classes.has("story-focus"), false);
+        assert.match(evidence(), /Stale evidence/);
+      }
       env.get("architecture-motion").events.click();
       assert.equal(env.get("architecture-dialog").classes.has("animating"), true);
       env.get("architecture-close").events.click();

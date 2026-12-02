@@ -2,6 +2,28 @@
 window.architectureModel = {
   assets: "/",
   evidence: {web: "Web till process / route configuration", BE: "Belgium price lookup", NL: "Netherlands price lookup"},
+  walkthroughs: {
+    latency: [
+      {label: "Overview", text: "Belgian checkouts become slow when their price route changes; Dutch checkouts stay fast.", focus: ["web", "belgium", "netherlands", "prices"]},
+      {label: "1 · Normal day", text: "Both countries use the fast primary price service and send checkout telemetry to Azure Monitor.", focus: ["browser", "visit", "web", "belgium", "netherlands", "prices", "telemetry", "monitor"]},
+      {label: "2 · Change", text: "A recorded configuration change sends Belgian price lookups to the slower legacy gateway.", focus: ["web", "belgium", "prices"]},
+      {label: "3 · Impact", text: "Belgian customers wait about two seconds; Dutch checkouts remain fast.", focus: ["browser", "visit", "web", "belgium", "netherlands", "prices"]},
+      {label: "4 · Detect", text: "Checkout telemetry supports the Belgian latency alert. Detection time is not guaranteed.", focus: ["web", "telemetry", "monitor", "alert"]},
+      {label: "5 · Investigate", text: "The SRE Agent can investigate the affected country, price dependency and routing change.", focus: ["monitor", "alert", "sre", "web", "belgium"]},
+      {label: "6 · Human approves", text: "A person reviews the proposed Belgian route rollback and approves the exact native action card.", focus: ["sre", "web"]},
+      {label: "7 · Recover", text: "After approval, the agent can restore the Belgian primary route. Fresh checkout evidence and settled actions are needed to verify recovery.", focus: ["sre", "web", "belgium", "prices", "telemetry", "monitor"]}
+    ],
+    service: [
+      {label: "Overview", text: "A shared price-service outage interrupts checkouts in both countries while the web till remains reachable.", focus: ["web", "belgium", "netherlands", "prices"]},
+      {label: "1 · Normal day", text: "Both countries use the fast primary price service and send checkout telemetry to Azure Monitor.", focus: ["browser", "visit", "web", "belgium", "netherlands", "prices", "telemetry", "monitor"]},
+      {label: "2 · Change", text: "The presenter stops the shared primary price service through Arc; the VM and web till remain available.", focus: ["arc", "guest", "prices"]},
+      {label: "3 · Impact", text: "Belgian and Dutch checkouts fail. The till retains the basket so the customer can retry.", focus: ["browser", "visit", "web", "belgium", "netherlands", "prices"]},
+      {label: "4 · Detect", text: "Failed checkout telemetry supports the shared availability alert; Arc service observations provide independent evidence.", focus: ["web", "telemetry", "monitor", "alert", "arc", "prices"]},
+      {label: "5 · Investigate", text: "The SRE Agent can connect interrupted checkouts to the shared price service. A running VM does not prove its service is healthy.", focus: ["monitor", "alert", "sre", "arc", "prices"]},
+      {label: "6 · Human approves", text: "A person reviews and approves the exact native action card for the guarded Arc service repair.", focus: ["sre", "approve", "arc"]},
+      {label: "7 · Recover", text: "After approval, the agent can start the service through Arc. Verify the same-run service receipt and fresh successful checkouts in both countries.", focus: ["sre", "approve", "arc", "guest", "prices", "belgium", "netherlands", "web"]}
+    ]
+  },
   async load() {
     return {
       caption: "Hybrid checkout: an Azure VM simulates on-premises services. Peering is not a VPN. Arc, agents and the read-only Foundry assistant are optional.",
