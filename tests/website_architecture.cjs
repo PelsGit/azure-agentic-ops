@@ -99,6 +99,29 @@ async function architectureTests() {
       for (const callback of env.timers.values()) callback();
       assert.equal(node.classes.has("slow"), false);
       assert.match(evidence(), /Stale evidence/);
+      if (variant === "hybrid") {
+        const be = svg.children.find((item) => item.attributes["data-item"] === "belgium");
+        const nl = svg.children.find((item) => item.attributes["data-item"] === "netherlands");
+        env.get("walkthrough-latency").events.click();
+        assert.equal(env.get("walkthrough-story").hidden, false);
+        assert.equal(env.get("architecture-dialog").classes.has("walkthrough-active"), true);
+        assert.match(env.get("walkthrough-description").textContent, /Belgian/);
+        env.get("walkthrough-steps").children[2].events.click();
+        assert.match(env.get("walkthrough-description").textContent, /legacy/);
+        assert.equal(be.classes.has("story-focus"), true);
+        assert.equal(nl.classes.has("story-focus"), false);
+        assert.match(evidence(), /Stale evidence/);
+        env.get("walkthrough-service").events.click();
+        env.get("walkthrough-steps").children[3].events.click();
+        assert.match(env.get("walkthrough-description").textContent, /Belgian and Dutch/);
+        assert.equal(be.classes.has("story-focus"), true);
+        assert.equal(nl.classes.has("story-focus"), true);
+        env.get("walkthrough-live").events.click();
+        assert.equal(env.get("walkthrough-story").hidden, true);
+        assert.equal(env.get("architecture-dialog").classes.has("walkthrough-active"), false);
+        assert.equal(be.classes.has("story-focus"), false);
+        assert.match(evidence(), /Stale evidence/);
+      }
       env.get("architecture-motion").events.click();
       assert.equal(env.get("architecture-dialog").classes.has("animating"), true);
       env.get("architecture-close").events.click();
@@ -121,9 +144,11 @@ async function checkoutTests() {
   });
   await vm.runInContext("pay()", env.context);
   assert.deepEqual(observed.at(-1).slice(0, 2), ["BE", "failed"]);
+  assert.match(observed.at(-1)[2], /cause is not yet known/);
   mode = "slow";
   await vm.runInContext("pay()", env.context);
   assert.deepEqual(observed.at(-1).slice(0, 2), ["BE", "slow"]);
+  assert.match(observed.at(-1)[2], /fast price service.*2\.00 seconds/);
   mode = "healthy";
   await vm.runInContext("pay()", env.context);
   assert.deepEqual(observed.at(-1).slice(0, 2), ["BE", "healthy"]);
@@ -150,7 +175,7 @@ async function checkoutTests() {
   });
   await vm.runInContext("pay()", env.context);
   assert.deepEqual(observed.at(-1).slice(0, 2), ["BE", "unknown"]);
-  assert.match(observed.at(-1)[2], /differs from current configuration/);
+  assert.match(observed.at(-1)[2], /different price route from the current setting/);
   env.context.fetch = async () => { throw new Error("offline"); };
   await vm.runInContext("pay()", env.context);
   assert.deepEqual(observed.at(-1).slice(0, 2), ["BE", "unknown"]);

@@ -12,6 +12,8 @@
   let clock;
   let opener;
   let evidenceText = "";
+  let walkthrough = null;
+  let walkthroughStep = 0;
   const items = new Map();
   const drawings = new Map();
   const buttons = new Map();
@@ -32,11 +34,12 @@
         [item.from, item.to].includes(selected));
       const drawing = drawings.get(id);
       drawing.classList.toggle("selected", Boolean(active));
+      drawing.classList.toggle("story-focus", Boolean(walkthrough && model.walkthroughs[walkthrough][walkthroughStep].focus.includes(id)));
       for (const value of ["failed", "slow", "unknown", "healthy"]) drawing.classList.toggle(value, state(item) === value);
       buttons.get(id).setAttribute("aria-pressed", String(selected === id));
       if (drawing.classList.contains("architecture-node")) drawing.setAttribute("aria-pressed", String(selected === id));
       const badge = drawing.querySelector(".architecture-state");
-      if (badge) badge.textContent = item.keys ? `Observed path: ${state(item)}` : "Topology only / not monitored here";
+      if (badge) badge.textContent = item.keys ? `Browser check: ${state(item)}` : "Illustration only";
     }
     const keys = selected ? items.get(selected).keys || [] : Object.keys(model.evidence);
     const messages = (keys.length ? keys : Object.keys(model.evidence)).map((key) => {
@@ -69,6 +72,38 @@
     $("architecture-detail-title").textContent = items.get(id).label;
     $("architecture-detail").textContent = items.get(id).detail;
     refresh();
+  }
+  function showWalkthrough(name) {
+    walkthrough = name;
+    walkthroughStep = 0;
+    dialog.classList.toggle("walkthrough-active", Boolean(name));
+    for (const choice of ["latency", "service", "live"]) {
+      $(`walkthrough-${choice}`).setAttribute("aria-pressed", String((name || "live") === choice));
+    }
+    $("walkthrough-story").hidden = !name;
+    $("walkthrough-steps").replaceChildren();
+    if (name) {
+      model.walkthroughs[name].forEach((step, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = step.label;
+        button.addEventListener("click", () => {
+          walkthroughStep = index;
+          updateWalkthrough();
+        });
+        $("walkthrough-steps").append(button);
+      });
+      updateWalkthrough();
+    } else if (topology) {
+      refresh();
+    }
+  }
+  function updateWalkthrough() {
+    const step = model.walkthroughs[walkthrough][walkthroughStep];
+    $("walkthrough-description").textContent = step.text;
+    [...$("walkthrough-steps").children].forEach((button, index) =>
+      button.setAttribute("aria-pressed", String(index === walkthroughStep)));
+    if (topology) refresh();
   }
   function shape(tag, attributes, text) {
     const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -159,4 +194,7 @@
     $("architecture-motion").setAttribute("aria-pressed", String(moving));
     $("architecture-motion").textContent = moving ? "Pause animation" : "Animate selected flow";
   });
+  $("walkthrough-latency").addEventListener("click", () => showWalkthrough("latency"));
+  $("walkthrough-service").addEventListener("click", () => showWalkthrough("service"));
+  $("walkthrough-live").addEventListener("click", () => showWalkthrough(null));
 })();

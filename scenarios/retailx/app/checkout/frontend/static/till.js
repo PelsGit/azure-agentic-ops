@@ -99,14 +99,14 @@ async function architectureProcessHealth() {
           (architectureEvidenceRoutes[country] && architectureEvidenceRoutes[country] !== result.routes[country])) {
         architectureRouteVersions[country]++;
         architectureEvidenceRoutes[country] = null;
-        window.DemoArchitecture?.observe(country, "unknown", "Configured price route changed. Make a new checkout in this country; earlier lookup evidence does not establish health on the new route.");
+        window.DemoArchitecture?.observe(country, "unknown", "The price route changed. Try a new checkout in this country; the earlier result does not show whether the new route works.");
       }
     }
     architectureRoutes = result.routes;
     window.DemoArchitecture?.observe("web", "healthy",
-      `Process reachable. Configured routes: BE -> ${result.routes.BE}, NL -> ${result.routes.NL}. Configuration is not proof of backend health. Make a checkout in each country for fresh price evidence.`);
+      `The checkout app responds. Belgium is set to use ${result.routes.BE === "primary" ? "the fast" : "the slow legacy"} price service; the Netherlands is set to use ${result.routes.NL === "primary" ? "the fast" : "the slow legacy"} one. Try a checkout in each country to check whether prices work.`);
   } catch {
-    window.DemoArchitecture?.observe("web", "unknown", "Process / route check unavailable. Price-service health is not checked by this request.");
+    window.DemoArchitecture?.observe("web", "unknown", "Could not check the checkout app. This check does not test the price service.");
   } finally {
     architectureHealthPending = false;
     if ($("architecture-dialog").open) architectureHealthTimer = setTimeout(architectureProcessHealth, 5000);
@@ -146,24 +146,24 @@ async function pay() {
   }
   clearInterval(ticker);
   if (routeVersion !== architectureRouteVersions[country]) {
-    window.DemoArchitecture?.observe(country, "unknown", "Configured price route changed during checkout. Make a new checkout for current-route evidence.");
+    window.DemoArchitecture?.observe(country, "unknown", "The price route changed during checkout. Try again to check the current route.");
   } else if (error) {
     window.DemoArchitecture?.observe(country, error.status === 503 ? "failed" : "unknown",
-      error.status === 503 ? "Checkout returned HTTP 503: the selected backend price lookup failed. A stopped service, network issue or other cause is not confirmed." : "No usable checkout result. Price-service state is unknown; no backend root cause can be inferred.");
+      error.status === 503 ? "The checkout could not get a price. The cause is not yet known." : "Could not get a usable checkout result. We do not know whether the price service is working or what caused the problem.");
   } else if (results.length && results.every((result) =>
     Number.isFinite(result.priceLookupMs) && result.priceLookupMs >= 0 &&
     ["primary", "legacy"].includes(result.priceRoute))) {
     const lookupMs = Math.max(...results.map((result) => result.priceLookupMs));
     const routes = [...new Set(results.map((result) => result.priceRoute))].join(", ");
     if (routes.includes(",") || (architectureRoutes && architectureRoutes[country] !== routes)) {
-      window.DemoArchitecture?.observe(country, "unknown", "Checkout route differs from current configuration. Make a new checkout for current-route evidence.");
+      window.DemoArchitecture?.observe(country, "unknown", "The checkout used a different price route from the current setting. Try again to check the current route.");
     } else {
       architectureEvidenceRoutes[country] = routes;
       window.DemoArchitecture?.observe(country, lookupMs >= SLOW_MS ? "slow" : "healthy",
-        `Checkout used ${routes}; longest price lookup took ${lookupMs} ms. Only ${country} was checked; a slow lookup does not confirm its cause.`);
+        `This checkout used the ${routes === "primary" ? "fast" : "slow legacy"} price service. Its longest price check took ${(lookupMs / 1000).toFixed(2)} seconds. Only ${country} was checked; a slow result does not explain why.`);
     }
   } else {
-    window.DemoArchitecture?.observe(country, "unknown", "Checkout response contained no usable price timing / route evidence. Backend health is not inferred.");
+    window.DemoArchitecture?.observe(country, "unknown", "The checkout result did not include a usable price-check time and route. The price service's health is unknown.");
   }
   paying = false;
   $("pay").disabled = basket.size === 0;

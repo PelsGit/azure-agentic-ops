@@ -81,10 +81,23 @@
   <footer class="foot">Demo web till for RetailTx hybrid checkout scenarios. Prices and stores are simulated.</footer>
   <dialog id="architecture-dialog" aria-labelledby="architecture-title" aria-describedby="architecture-intro">
     <header class="architecture-heading"><div><p class="architecture-eyebrow">BEHIND THE DEMO</p><h2 id="architecture-title">Architecture</h2></div><button id="architecture-close" type="button" autofocus>Close</button></header>
-    <p id="architecture-intro">Explore services and information flows. Moving dashes illustrate direction, not live traffic. Evidence comes from this browser only; infrastructure causes are not confirmed.</p>
+    <p id="architecture-intro">When a customer pays, the checkout app asks the price service for a price, then shows the result. Azure Monitor watches for problems, and the SRE Agent can help investigate. Select any box or line to learn more.</p>
     <p id="architecture-variant" class="architecture-caption">Hybrid checkout / optional operations shown explicitly</p>
-    <div class="architecture-toolbar"><button id="architecture-motion" type="button" aria-pressed="false">Animate selected flow</button><span>Solid: request path. Dashed: telemetry / operations.</span></div>
-    <div class="architecture-layout"><div><div class="architecture-scroll" tabindex="0" role="region" aria-label="Architecture diagram, scroll horizontally on small screens"><svg id="architecture-svg" viewBox="0 0 900 410" role="group" aria-label="Interactive service architecture"></svg></div><div id="architecture-choices" class="architecture-choices" role="group" aria-label="Select a service or information flow"></div></div><aside class="architecture-detail"><h3 id="architecture-detail-title">Explore the flow</h3><p id="architecture-detail">Choose a service or flow to learn more.</p><div id="architecture-evidence" role="status" aria-live="polite"></div></aside></div>
+    <div class="architecture-toolbar"><button id="architecture-motion" type="button" aria-pressed="false">Animate selected flow</button><span>Top: customer checkout. Bottom: monitoring and help. Animation is not live traffic.</span></div>
+    <section class="architecture-walkthrough" aria-label="Illustrative incident walkthrough">
+      <div class="architecture-walkthrough-controls" role="group" aria-label="Choose an incident walkthrough">
+        <strong>Incident walkthrough:</strong>
+        <button id="walkthrough-latency" type="button" aria-pressed="false">Slow checkout · Belgium</button>
+        <button id="walkthrough-service" type="button" aria-pressed="false">Service unavailable · BE + NL</button>
+        <button id="walkthrough-live" type="button" aria-pressed="true">Live overview</button>
+      </div>
+      <div id="walkthrough-story" hidden>
+        <p>Purple highlights tell the story; they do not show a live incident. These buttons do not start a fault or approve a repair. Checkout observations come from this browser only.</p>
+        <div id="walkthrough-steps" class="architecture-walkthrough-controls" role="group" aria-label="Walkthrough step"></div>
+        <p id="walkthrough-description" class="architecture-walkthrough-description" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+    <div class="architecture-layout"><div><div class="architecture-scroll" tabindex="0" role="region" aria-label="Architecture diagram, scroll horizontally on small screens"><svg id="architecture-svg" viewBox="0 0 900 410" role="group" aria-label="Interactive service architecture"></svg></div><div id="architecture-choices" class="architecture-choices" role="group" aria-label="Select a service or information flow"></div></div><aside class="architecture-detail"><h3 id="architecture-detail-title">How it works</h3><p id="architecture-detail">Choose a box or line to see what it does. The observations below come from this browser, not the whole system.</p><div id="architecture-evidence" role="status" aria-live="polite"></div></aside></div>
     <p class="architecture-credit">Azure service icons: Microsoft, <a href="https://learn.microsoft.com/azure/architecture/icons/" target="_blank" rel="noopener noreferrer">Azure Architecture Center</a>. Used only in this architecture diagram.</p>
   </dialog>
 </body>
