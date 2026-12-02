@@ -6,6 +6,8 @@ equivalent labelled buttons. The native modal supports Escape, keyboard focus
 containment and focus return to the exact opener. Small screens scroll the SVG
 inside the panel while explanations and buttons stack below it. Optional
 direction animation respects reduced motion; it is not live traffic.
+The panel explains the customer journey and each component in plain language;
+the Azure product names remain visible for presenters who want to identify them.
 
 Choose **Slow checkout** or **Service unavailable** and a numbered step to
 illustrate the incident on the same diagram. Purple highlights and step text

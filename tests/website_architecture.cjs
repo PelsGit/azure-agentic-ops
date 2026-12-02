@@ -144,9 +144,11 @@ async function checkoutTests() {
   });
   await vm.runInContext("pay()", env.context);
   assert.deepEqual(observed.at(-1).slice(0, 2), ["BE", "failed"]);
+  assert.match(observed.at(-1)[2], /cause is not yet known/);
   mode = "slow";
   await vm.runInContext("pay()", env.context);
   assert.deepEqual(observed.at(-1).slice(0, 2), ["BE", "slow"]);
+  assert.match(observed.at(-1)[2], /fast price service.*2\.00 seconds/);
   mode = "healthy";
   await vm.runInContext("pay()", env.context);
   assert.deepEqual(observed.at(-1).slice(0, 2), ["BE", "healthy"]);
@@ -173,7 +175,7 @@ async function checkoutTests() {
   });
   await vm.runInContext("pay()", env.context);
   assert.deepEqual(observed.at(-1).slice(0, 2), ["BE", "unknown"]);
-  assert.match(observed.at(-1)[2], /differs from current configuration/);
+  assert.match(observed.at(-1)[2], /different price route from the current setting/);
   env.context.fetch = async () => { throw new Error("offline"); };
   await vm.runInContext("pay()", env.context);
   assert.deepEqual(observed.at(-1).slice(0, 2), ["BE", "unknown"]);

@@ -39,7 +39,7 @@
       buttons.get(id).setAttribute("aria-pressed", String(selected === id));
       if (drawing.classList.contains("architecture-node")) drawing.setAttribute("aria-pressed", String(selected === id));
       const badge = drawing.querySelector(".architecture-state");
-      if (badge) badge.textContent = item.keys ? `Observed path: ${state(item)}` : "Topology only / not monitored here";
+      if (badge) badge.textContent = item.keys ? `Browser check: ${state(item)}` : "Illustration only";
     }
     const keys = selected ? items.get(selected).keys || [] : Object.keys(model.evidence);
     const messages = (keys.length ? keys : Object.keys(model.evidence)).map((key) => {
