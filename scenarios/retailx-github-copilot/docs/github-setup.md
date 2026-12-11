@@ -1,0 +1,38 @@
+# GitHub setup
+
+This scenario uses its own GitHub environments and labels. It does not use or
+modify the original Retailx `demo/checkout` branch, baseline tags or
+deployment identity.
+
+## Prepared in this repository
+
+The following settings were checked during setup; verify them again before a
+demo because repository administrators can change them:
+
+- GitHub Actions is enabled. `main` requires one approving review and the
+  rule applies to administrators.
+- The `retailx-copilot-test` and `retailx-copilot-prod` environments allow
+  `main` and require `PelsGit` as a deployment reviewer.
+- The labels `retailx-copilot-incident`, `retailx-copilot-fault` and
+  `retailx-copilot-test-deploy` exist.
+
+## Remaining configuration
+
+1. Verify Copilot coding agent is available and permitted for this repository
+   and that the presenter can assign it to an issue.
+2. Arrange an independent `main` PR reviewer; the author cannot approve their
+   own PR.
+3. Configure the SRE Agent's GitHub MCP connector as described in the
+   [scenario README](../README.md). Token creation and entry belong in the
+   native GitHub and SRE interfaces, not chat or repository files.
+4. Provision and verify least-privilege Azure identities for the test and
+   production gates against this scenario's owned App Service, then configure
+   the matching environment variables. **This integration is not yet
+   complete.** A reviewer-approved PR test can change the live demo route
+   before merge. Do not use original Retailx credentials or execute untrusted
+   PR code with Azure access.
+5. Verify the merged scenario workflows and complete a live rehearsal before
+   treating the fault, exact-head test, release or alert as operational.
+
+The environment approval is separate from the required human PR review.
+Passing a workflow alone does not establish a successful customer checkout.

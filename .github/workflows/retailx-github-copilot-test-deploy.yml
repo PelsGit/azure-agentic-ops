@@ -1,0 +1,378 @@
+name: Retailx GitHub Copilot pre-merge demo test
+
+on:
+  workflow_run:
+    workflows: ["Retailx GitHub Copilot test gate"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  begin:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      checks: write
+    outputs:
+      eligible: ${{ steps.begin.outputs.eligible }}
+      pr: ${{ steps.begin.outputs.pr }}
+      head: ${{ steps.begin.outputs.head }}
+      check: ${{ steps.begin.outputs.check }}
+    steps:
+      - name: Start exact-head check before approval or deployment
+        id: begin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD: ${{ github.event.workflow_run.head_sha }}
+          TRUSTED_SHA: ${{ github.sha }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python - <<'PY'
+          import json, os, re, subprocess
+          e = os.environ
+          repo, head = e["REPOSITORY"], e["HEAD"]
+          if (not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)
+                  or not re.fullmatch(r"[0-9a-f]{40}", head)
+                  or not re.fullmatch(r"[0-9a-f]{40}", e["TRUSTED_SHA"])
+                  or not all(re.fullmatch(r"[1-9][0-9]*", e[k]) for k in ("SOURCE_RUN", "SOURCE_ATTEMPT"))):
+              raise SystemExit("Invalid gate coordinates.")
+          def api(path, *args):
+              return json.loads(subprocess.check_output(
+                  ["gh", "api", *args, f"repos/{repo}/{path}"], timeout=60))
+          jobs = api(f"actions/runs/{e['SOURCE_RUN']}/attempts/{e['SOURCE_ATTEMPT']}/jobs",
+                     "--paginate", "--slurp")
+          gate = [j for page in jobs for j in page["jobs"] if j["name"] == "retailx-copilot-test-gate"]
+          if len(gate) == 1 and gate[0]["conclusion"] == "skipped":
+              print("Ineligible PR: no pre-merge demo test requested.")
+              raise SystemExit(0)
+          if len(gate) != 1:
+              raise SystemExit("Cannot identify the source gate job.")
+          pages = api(f"commits/{head}/pulls", "--paginate", "--slurp")
+          prs = [p for page in pages for p in page if p.get("state") == "open"
+                 and p.get("head", {}).get("sha") == head
+                 and (p.get("head", {}).get("repo") or {}).get("full_name") == repo
+                 and (p.get("base", {}).get("repo") or {}).get("full_name") == repo
+                 and p.get("base", {}).get("ref") == "main"]
+          if len(prs) != 1 or not isinstance(prs[0].get("number"), int):
+              raise SystemExit("No unique open PR for this head.")
+          number = prs[0]["number"]
+          pr = api(f"pulls/{number}")
+          user = pr.get("user") or {}
+          allowed = (user.get("login") == "Copilot" and user.get("type") == "Bot") or any(
+              label.get("name") == "retailx-copilot-test-deploy" for label in pr.get("labels", []))
+          if not (allowed and pr.get("state") == "open" and pr["head"]["sha"] == head
+                  and (pr["head"]["repo"] or {}).get("full_name") == repo
+                  and pr["base"]["ref"] == "main"
+                  and (pr["base"]["repo"] or {}).get("full_name") == repo):
+              raise SystemExit("PR is stale or unauthorized.")
+          created = json.loads(subprocess.check_output([
+              "gh", "api", "--method", "POST", f"repos/{repo}/check-runs",
+              "-f", "name=retailx-copilot-demo-head-test", "-f", f"head_sha={head}",
+              "-f", "status=in_progress", "-f", f"external_id={e['TRUSTED_SHA']}",
+              "-f", f"details_url={e['RUN_URL']}"], timeout=60))
+          check = created.get("id")
+          if not isinstance(check, int) or check < 1:
+              raise SystemExit("No check ID returned; reconcile before retry.")
+          if gate[0]["conclusion"] != "success":
+              subprocess.run([
+                  "gh", "api", "--method", "PATCH", f"repos/{repo}/check-runs/{check}",
+                  "-f", "status=completed", "-f", "conclusion=failure",
+                  "-f", "output[title]=Retailx pre-merge demo test",
+                  "-f", "output[summary]=The source PR gate did not pass; no deployment was attempted."
+              ], check=True, timeout=60, stdout=subprocess.DEVNULL)
+              raise SystemExit(0)
+          with open(e["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"eligible=true\npr={number}\nhead={head}\ncheck={check}\n")
+          PY
+  test:
+    needs: begin
+    if: >-
+      needs.begin.outputs.eligible == 'true' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: retailx-copilot-test
+    concurrency:
+      group: retailx-copilot-demo-target
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      id-token: write
+    outputs:
+      pr: ${{ steps.test.outputs.pr }}
+      head: ${{ steps.test.outputs.head }}
+    steps:
+      - name: Block demo mutation until shared lease and journal exist
+        run: |
+          echo "Blocked: target-wide cross-runner lease and durable attempt journal are not implemented."
+          echo "An approved exact-head test will change the shared demo before merge; it is not a production release."
+          exit 1
+      - name: Check out trusted main only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Reverify PR, apply candidate and measure fresh checkouts
+        id: test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          TRUSTED_SHA: ${{ github.sha }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          RESOURCE_GROUP: ${{ vars.RETAILX_RESOURCE_GROUP }}
+          WEBAPP_NAME: ${{ vars.RETAILX_WEBAPP_NAME }}
+          APP_ID: ${{ vars.RETAILX_APP_RESOURCE_ID }}
+          ENVIRONMENT_NAME: ${{ vars.RETAILX_ENVIRONMENT_NAME }}
+          LOCATION: ${{ vars.RETAILX_LOCATION }}
+          OWNER_TOKEN: ${{ vars.RETAILX_OWNER_TOKEN }}
+          RECONCILED_THROUGH: ${{ vars.RETAILX_RECONCILED_THROUGH }}
+        run: |
+          python - <<'PY'
+          import datetime, json, math, os, re, subprocess, time, urllib.request, uuid
+          from pathlib import Path
+          e = os.environ
+          repo, head = e["REPOSITORY"], e["HEAD"]
+          route = "scenarios/retailx-github-copilot/infra/checkout/price-routes.json"
+          if (not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)
+                  or not re.fullmatch(r"[0-9a-f]{40}", head)
+                  or not re.fullmatch(r"[0-9a-f]{40}", e["TRUSTED_SHA"])
+                  or not all(re.fullmatch(r"[1-9][0-9]*", e[k]) for k in ("SOURCE_RUN", "SOURCE_ATTEMPT"))):
+              raise SystemExit("Invalid source coordinates.")
+          if e["GITHUB_RUN_ATTEMPT"] != "1":
+              raise SystemExit("Reconcile any unknown outcome before a new test run.")
+          id_pattern = (r"/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/([^/]+)/"
+                        r"providers/Microsoft\.Web/sites/[^/]+")
+          target = re.fullmatch(id_pattern, e["APP_ID"], re.I)
+          if not target or target.group(1).lower() != e["RESOURCE_GROUP"].lower():
+              raise SystemExit("Unexpected demo App Service resource group.")
+          def api(path, *args, raw=False):
+              data = subprocess.check_output(["gh", "api", *args, f"repos/{repo}/{path}"], timeout=60)
+              return data if raw else json.loads(data)
+          def no_unreconciled_runs():
+              cutoff = e["RECONCILED_THROUGH"] or "1970-01-01T00:00:00Z"
+              try:
+                  cutoff = datetime.datetime.fromisoformat(cutoff.replace("Z", "+00:00"))
+                  if cutoff.utcoffset() is None or cutoff > datetime.datetime.now(datetime.timezone.utc):
+                      raise ValueError("Cutoff must be a non-future UTC timestamp")
+              except ValueError:
+                  raise SystemExit("Invalid reconciliation cutoff.")
+              pages = api("actions/workflows/retailx-github-copilot-test-deploy.yml/runs?per_page=100",
+                          "--paginate", "--slurp")
+              if not isinstance(pages, list) or not pages or pages[0].get("total_count", 1000) >= 1000:
+                  raise SystemExit("Cannot establish complete prior-run history.")
+              runs = [run for page in pages for run in page["workflow_runs"]]
+              if len(runs) != pages[0]["total_count"]:
+                  raise SystemExit("Incomplete prior-run history.")
+              for run in runs:
+                  if str(run["id"]) == e["GITHUB_RUN_ID"]:
+                      continue
+                  if run["status"] != "completed":
+                      raise SystemExit("Another test workflow is not settled; reconcile first.")
+                  if run.get("conclusion") not in ("success", "skipped", "neutral"):
+                      try:
+                          ended = datetime.datetime.fromisoformat(run["updated_at"].replace("Z", "+00:00"))
+                          if ended.utcoffset() is None or ended > cutoff:
+                              raise SystemExit("A prior test failure requires reconciliation.")
+                      except (KeyError, ValueError):
+                          raise SystemExit("Cannot establish prior test outcome.")
+          jobs = api(f"actions/runs/{e['SOURCE_RUN']}/attempts/{e['SOURCE_ATTEMPT']}/jobs",
+                     "--paginate", "--slurp")
+          gate = [j for page in jobs for j in page["jobs"] if j["name"] == "retailx-copilot-test-gate"]
+          if len(gate) != 1 or gate[0]["conclusion"] != "success":
+              raise SystemExit("Source gate did not execute successfully.")
+          def verify():
+              main = api("git/ref/heads/main")["object"]["sha"]
+              checked = subprocess.check_output(["git", "rev-parse", "HEAD"], timeout=30).decode().strip()
+              if main != e["TRUSTED_SHA"] or checked != main:
+                  raise SystemExit("Trusted main moved; rerun after reconciliation.")
+              pages = api(f"commits/{head}/pulls", "--paginate", "--slurp")
+              prs = [p for page in pages for p in page if p.get("state") == "open"
+                     and p.get("head", {}).get("sha") == head
+                     and (p.get("head", {}).get("repo") or {}).get("full_name") == repo
+                     and (p.get("base", {}).get("repo") or {}).get("full_name") == repo
+                     and p.get("base", {}).get("ref") == "main"]
+              if len(prs) != 1:
+                  raise SystemExit("No unique open PR for the source head.")
+              number = prs[0]["number"]
+              if not isinstance(number, int) or number < 1:
+                  raise SystemExit("Invalid PR number.")
+              pr = api(f"pulls/{number}")
+              user = pr.get("user") or {}
+              allowed = (user.get("login") == "Copilot" and user.get("type") == "Bot") or any(
+                  label.get("name") == "retailx-copilot-test-deploy" for label in pr.get("labels", []))
+              if not (allowed and pr.get("state") == "open" and pr["head"]["sha"] == head
+                      and (pr["head"]["repo"] or {}).get("full_name") == repo
+                      and pr["base"]["sha"] == main and pr["base"]["ref"] == "main"
+                      and (pr["base"]["repo"] or {}).get("full_name") == repo):
+                  raise SystemExit("PR head or authorization changed.")
+              files = api(f"compare/{main}...{head}").get("files")
+              if (not isinstance(files, list) or len(files) != 1
+                      or files[0].get("filename") != route or files[0].get("status") != "modified"
+                      or "previous_filename" in files[0]):
+                  raise SystemExit("Expected only the modified route file, with no truncation.")
+              return number
+          number = verify()
+          candidate = api(f"contents/{route}?ref={head}", "-H",
+                          "Accept: application/vnd.github.raw", raw=True)
+          if len(candidate) > 16384:
+              raise SystemExit("Candidate too large.")
+          path = Path(e["RUNNER_TEMP"]) / "retailx-copilot-routes.json"
+          path.write_bytes(candidate)
+          script = "scenarios/retailx-github-copilot/scripts/Sync-CheckoutRoutes.ps1"
+          common = ["-RoutesPath", str(path), "-Healthy"]
+          subprocess.run(["pwsh", "-NoProfile", "-File", script, "Validate", *common],
+                         check=True, timeout=30)
+          verify()
+          no_unreconciled_runs()
+          subprocess.run(["pwsh", "-NoProfile", "-File", script, "Apply", *common,
+                          "-SubscriptionId", e["AZURE_SUBSCRIPTION_ID"],
+                          "-TenantId", e["AZURE_TENANT_ID"], "-ClientId", e["AZURE_CLIENT_ID"],
+                          "-ResourceGroup", e["RESOURCE_GROUP"], "-WebAppName", e["WEBAPP_NAME"],
+                          "-ExpectedAppId", e["APP_ID"], "-EnvironmentName", e["ENVIRONMENT_NAME"],
+                          "-Location", e["LOCATION"], "-OwnerToken", e["OWNER_TOKEN"], "-Confirm:$false"],
+                         check=True, timeout=180)
+          hostname = subprocess.check_output([
+              "az", "webapp", "show", "--resource-group", e["RESOURCE_GROUP"], "--name", e["WEBAPP_NAME"],
+              "--subscription", e["AZURE_SUBSCRIPTION_ID"], "--query", "defaultHostName",
+              "--output", "tsv", "--only-show-errors"], timeout=60).decode().strip()
+          if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.azurewebsites\.net", hostname):
+              raise SystemExit("Unexpected App Service hostname.")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  raise SystemExit("Unexpected endpoint redirect.")
+          client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+          def request(path, body=None):
+              data = None if body is None else json.dumps(body).encode()
+              req = urllib.request.Request(f"https://{hostname}{path}", data=data,
+                  headers={"Content-Type": "application/json", "Cache-Control": "no-store"})
+              with client.open(req, timeout=10) as response:
+                  if response.status != 200:
+                      raise SystemExit("Unexpected endpoint status.")
+                  data = response.read(16385)
+              if len(data) > 16384:
+                  raise SystemExit("Endpoint response exceeds size limit.")
+              return json.loads(data)
+          deadline = time.monotonic() + 600
+          while True:
+              try:
+                  health = request("/health")
+                  if health.get("status") == "ok" and health.get("routes") == {"BE": "primary", "NL": "primary"}:
+                      break
+              except (OSError, ValueError):
+                  pass
+              if time.monotonic() >= deadline:
+                  raise SystemExit("App did not become healthy in time.")
+              time.sleep(10)
+          samples = {}
+          transactions = set()
+          for country in ("BE", "NL"):
+              samples[country] = []
+              for _ in range(5):
+                  start = time.monotonic()
+                  result = request("/checkout", {"country": country, "store": f"{country}-101",
+                                                "sku": "MILK-1L", "quantity": 1, "channel": "web"})
+                  duration = result.get("priceLookupMs")
+                  try:
+                      transaction = str(uuid.UUID(result["transactionId"]))
+                  except (KeyError, ValueError, TypeError, AttributeError):
+                      raise SystemExit("Missing checkout transaction identity.")
+                  if (result.get("country") != country or result.get("priceRoute") != "primary"
+                          or result.get("store") != f"{country}-101" or result.get("currency") != "EUR"
+                          or transaction in transactions
+                          or isinstance(duration, bool) or not isinstance(duration, (int, float))
+                          or not math.isfinite(duration) or not 0 <= duration < 1000
+                          or time.monotonic() - start >= 5):
+                      raise SystemExit("Fresh checkout evidence failed.")
+                  transactions.add(transaction)
+                  samples[country].append(duration)
+          subprocess.run(["pwsh", "-NoProfile", "-File", script, "Check", *common,
+                          "-SubscriptionId", e["AZURE_SUBSCRIPTION_ID"],
+                          "-TenantId", e["AZURE_TENANT_ID"], "-ClientId", e["AZURE_CLIENT_ID"],
+                          "-ResourceGroup", e["RESOURCE_GROUP"], "-WebAppName", e["WEBAPP_NAME"],
+                          "-ExpectedAppId", e["APP_ID"], "-EnvironmentName", e["ENVIRONMENT_NAME"],
+                          "-Location", e["LOCATION"], "-OwnerToken", e["OWNER_TOKEN"]],
+                         check=True, timeout=120)
+          if verify() != number:
+              raise SystemExit("PR changed during testing.")
+          with open(e["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"pr={number}\nhead={head}\n")
+          with open(e["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(f"### Exact-head pre-merge demo test\n\nPR #{number}, head `{head}`.\n\n")
+              summary.write(f"Fresh price lookup milliseconds: `{json.dumps(samples)}`\n")
+          PY
+  report:
+    needs: [begin, test]
+    if: always() && needs.begin.result == 'success' && needs.begin.outputs.eligible == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: write
+    steps:
+      - name: Publish exact-head check only if PR is still current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ needs.begin.outputs.pr }}
+          HEAD: ${{ needs.begin.outputs.head }}
+          CHECK: ${{ needs.begin.outputs.check }}
+          RESULT: ${{ needs.test.result }}
+          TRUSTED_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python - <<'PY'
+          import json, os, re, subprocess
+          e = os.environ
+          repo, number, head, check = (e[x] for x in ("REPOSITORY", "NUMBER", "HEAD", "CHECK"))
+          if (not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)
+                  or not re.fullmatch(r"[1-9][0-9]*", number)
+                  or not re.fullmatch(r"[1-9][0-9]*", check)
+                  or not re.fullmatch(r"[0-9a-f]{40}", head)
+                  or not re.fullmatch(r"[0-9a-f]{40}", e["TRUSTED_SHA"])):
+              raise SystemExit("Invalid report coordinates.")
+          pr = json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/pulls/{number}"], timeout=60))
+          main = json.loads(subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/git/ref/heads/main"], timeout=60))["object"]["sha"]
+          user = pr.get("user") or {}
+          allowed = (user.get("login") == "Copilot" and user.get("type") == "Bot") or any(
+              x.get("name") == "retailx-copilot-test-deploy" for x in pr.get("labels", []))
+          current = (allowed and pr.get("state") == "open" and pr["head"]["sha"] == head
+                     and (pr["head"]["repo"] or {}).get("full_name") == repo
+                     and pr["base"]["ref"] == "main"
+                     and pr["base"]["sha"] == e["TRUSTED_SHA"] == main
+                     and (pr["base"]["repo"] or {}).get("full_name") == repo)
+          conclusion = "success" if current and e["RESULT"] == "success" else "failure"
+          summary = ("Fresh BE and NL checkout evidence passed for this exact head."
+                     if conclusion == "success" else
+                     "Test did not pass or became stale; reconcile any unknown deployment outcome.")
+          subprocess.run(["gh", "api", "--method", "PATCH", f"repos/{repo}/check-runs/{check}",
+              "-f", "status=completed", "-f", f"conclusion={conclusion}",
+              "-f", f"details_url={e['RUN_URL']}", "-f", "output[title]=Retailx pre-merge demo test",
+              "-f", f"output[summary]={summary}"],
+              check=True, timeout=60, stdout=subprocess.DEVNULL)
+          PY
