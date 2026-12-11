@@ -68,10 +68,6 @@ jobs:
           if (not isinstance(files, list) or len(files) != 1 or files[0].get("status") != "modified"
                   or files[0].get("filename") != route or "previous_filename" in files[0]):
               raise SystemExit("Expected exactly one non-truncated route-file modification.")
-          data = api(f"contents/{route}?ref={head}", "-H",
-                     "Accept: application/vnd.github.raw", raw=True)
-          if len(data) > 16384:
-              raise SystemExit("Candidate too large.")
           def unique(pairs):
               out = {}
               for key, value in pairs:
@@ -79,12 +75,24 @@ jobs:
                       raise ValueError("Duplicate key.")
                   out[key] = value
               return out
-          value = json.loads(data, object_pairs_hook=unique)
-          if (not isinstance(value, dict)
-                  or set(value) != {"PRICE_ROUTE_BE", "PRICE_ROUTE_NL", "ROUTE_CHANGE_REF"}
-                  or value["PRICE_ROUTE_BE"] != "primary" or value["PRICE_ROUTE_NL"] != "primary"
-                  or not isinstance(value["ROUTE_CHANGE_REF"], str)
-                  or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", value["ROUTE_CHANGE_REF"])):
-              raise SystemExit("Fix candidate is not healthy.")
+          def routes(ref):
+              data = api(f"contents/{route}?ref={ref}", "-H",
+                         "Accept: application/vnd.github.raw", raw=True)
+              if len(data) > 16384:
+                  raise SystemExit("Route file too large.")
+              value = json.loads(data, object_pairs_hook=unique)
+              if (not isinstance(value, dict)
+                      or set(value) != {"PRICE_ROUTE_BE", "PRICE_ROUTE_NL", "ROUTE_CHANGE_REF"}
+                      or value["PRICE_ROUTE_BE"] not in ("primary", "legacy")
+                      or value["PRICE_ROUTE_NL"] != "primary"
+                      or not isinstance(value["ROUTE_CHANGE_REF"], str)
+                      or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", value["ROUTE_CHANGE_REF"])):
+                  raise SystemExit("Invalid declared routes.")
+              return value
+          prior, value = routes(base), routes(head)
+          if (prior["PRICE_ROUTE_BE"] != "legacy" or value["PRICE_ROUTE_BE"] != "primary"
+                  or prior["ROUTE_CHANGE_REF"] == "baseline"
+                  or value["ROUTE_CHANGE_REF"] != prior["ROUTE_CHANGE_REF"]):
+              raise SystemExit("Fix must restore the same declared Belgian fault to primary.")
           print(f"Validated PR #{number} at {head}.")
           PY

@@ -259,7 +259,7 @@ def pr():
     }
 
 
-def run_gate(monkeypatch, *, current=None, files=None, body=None, associated=None):
+def run_gate(monkeypatch, *, current=None, files=None, body=None, base_body=None, associated=None):
     for key, value in {"REPOSITORY": REPO, "NUMBER": "7", "HEAD": HEAD, "BASE": BASE}.items():
         monkeypatch.setenv(key, value)
     current = pr() if current is None else current
@@ -267,6 +267,9 @@ def run_gate(monkeypatch, *, current=None, files=None, body=None, associated=Non
     associated = [[current]] if associated is None else associated
     body = body or (
         b'{"PRICE_ROUTE_BE":"primary","PRICE_ROUTE_NL":"primary","ROUTE_CHANGE_REF":"fix"}'
+    )
+    base_body = base_body or (
+        b'{"PRICE_ROUTE_BE":"legacy","PRICE_ROUTE_NL":"primary","ROUTE_CHANGE_REF":"fix"}'
     )
     calls = []
 
@@ -280,7 +283,7 @@ def run_gate(monkeypatch, *, current=None, files=None, body=None, associated=Non
         if "/compare/" in path:
             return json.dumps({"files": files}).encode()
         if "/contents/" in path:
-            return body
+            return base_body if path.endswith(f"?ref={BASE}") else body
         raise AssertionError(path)
 
     monkeypatch.setattr(subprocess, "check_output", api)
@@ -290,17 +293,19 @@ def run_gate(monkeypatch, *, current=None, files=None, body=None, associated=Non
 
 def test_gate_accepts_exact_healthy_head(monkeypatch):
     calls = run_gate(monkeypatch)
-    assert len(calls) == 4 and f"?ref={HEAD}" in calls[-1][-1]
+    assert len(calls) == 5 and f"?ref={HEAD}" in calls[-1][-1]
 
 
 @pytest.mark.parametrize(
-    "case", ["fork", "closed", "stale", "unlabelled", "multiple", "other", "truncated", "legacy"]
+    "case", ["fork", "closed", "stale", "unlabelled", "multiple", "other", "truncated",
+             "legacy", "healthy_base", "wrong_reference", "baseline_reference"]
 )
 def test_gate_rejects_ineligible_changes(monkeypatch, case):
     current = pr()
     files = [{"filename": ROUTE, "status": "modified"}]
     associated = [[pr()]]
     body = None
+    base_body = None
     if case == "fork":
         current["head"]["repo"]["full_name"] = "fork/repo"
     elif case == "closed":
@@ -317,8 +322,22 @@ def test_gate_rejects_ineligible_changes(monkeypatch, case):
         files *= 300
     elif case == "legacy":
         body = b'{"PRICE_ROUTE_BE":"legacy","PRICE_ROUTE_NL":"primary","ROUTE_CHANGE_REF":"fault"}'
+    elif case == "healthy_base":
+        base_body = (
+            b'{"PRICE_ROUTE_BE":"primary","PRICE_ROUTE_NL":"primary","ROUTE_CHANGE_REF":"fix"}'
+        )
+    elif case == "wrong_reference":
+        body = b'{"PRICE_ROUTE_BE":"primary","PRICE_ROUTE_NL":"primary","ROUTE_CHANGE_REF":"other"}'
+    elif case == "baseline_reference":
+        base_body = (
+            b'{"PRICE_ROUTE_BE":"legacy","PRICE_ROUTE_NL":"primary","ROUTE_CHANGE_REF":"baseline"}'
+        )
+        body = (
+            b'{"PRICE_ROUTE_BE":"primary","PRICE_ROUTE_NL":"primary","ROUTE_CHANGE_REF":"baseline"}'
+        )
     with pytest.raises(SystemExit):
-        run_gate(monkeypatch, current=current, files=files, body=body, associated=associated)
+        run_gate(monkeypatch, current=current, files=files, body=body,
+                 base_body=base_body, associated=associated)
 
 
 def test_copied_destructive_helpers_cannot_target_original_retailx():

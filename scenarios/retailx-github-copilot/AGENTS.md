@@ -17,8 +17,9 @@ Retailx deployment, state, GitHub environment, branch, identity or resource.
   A human reviews the issue and manually assigns Copilot.
 - The incident PR changes only
   `scenarios/retailx-github-copilot/infra/checkout/price-routes.json`, restoring
-  the Belgian route to primary. Require exact-current-head test evidence and
-  human review before release. Never run untrusted PR code with Azure access.
+  the Belgian route to primary while retaining the fault reference. Require
+  exact-current-head offline test evidence and human review before merge.
+  The presenter deploys after merge; do not deploy an unmerged PR to Azure.
 - Use scenario-specific GitHub environments, labels, identities and workflows.
   Do not touch Retailx's `demo/checkout` branch or its immutable baseline tags.
 - Do not commit credentials, live identifiers, customer data or operational

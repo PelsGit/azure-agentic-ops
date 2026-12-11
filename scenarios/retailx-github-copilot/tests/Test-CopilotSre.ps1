@@ -114,16 +114,14 @@ $spec = Get-CheckoutSreSpec $state
 Assert-True ($spec.investigator.properties.instructions.Contains('scenarios/retailx-github-copilot/infra/checkout/price-routes.json')) 'Wrong repair path.'
 Assert-True ($spec.investigator.properties.tools -cnotcontains 'RunAzCliWriteCommands') 'Azure write tool exposed.'
 $instructions = $spec.investigator.properties.instructions -replace '\s+', ' '
-Assert-True ($instructions -match '(?s)human-approved.*exact current PR head.*owned demo App Service') 'Owned demo exact-head test approval missing.'
-Assert-True ($instructions -match '(?s)change the live demo route before merge.*not a production release') 'Pre-merge live route risk missing.'
-Assert-True ($instructions -match '(?s)failed or unknown.*not.*recovery' -and
-    $instructions -match 'same-fault' -and $instructions -match 'do not replay') 'Test outcome or no-replay guidance missing.'
-Assert-True ($instructions -match '(?s)test remains blocked.*cross-runner shared locking.*per-attempt durable.*same-fault recovery lineage') 'Pending test safety gates omitted.'
-Assert-True ($instructions -match '(?s)durable separate lock store.*fencing.*all authorized.*writers.*unknown frontend upload' -and
-    $instructions -match '(?s)blob lease alone.*out-of-band writes.*snapshot alone.*unknown upload') 'Lock limitations or prior-upload reconciliation omitted.'
-Assert-True ($instructions -notmatch 'isolated test deployment' -and
-    $instructions -match 'request native approval for exactly one' -and
-    $instructions -match 'manually assign Copilot') 'Issue approval or handoff boundary missing.'
+Assert-True ($instructions -match '(?s)offline validation of the exact PR head.*human reviews and merges.*presenter applies') 'Human-reviewed, post-merge recovery path missing.'
+Assert-True ($instructions -match 'Do not propose an Azure test deployment before merge' -and
+    $instructions -match '(?s)unknown frontend upload.*reconciled before further writes') 'Single-environment or pending-upload boundary missing.'
+Assert-True ($instructions -match '(?s)Do not treat an unknown operation.*evidence of recovery' -and
+    $instructions -match 'same-fault' -and $instructions -match 'do not replay') 'Recovery outcome or no-replay guidance missing.'
+Assert-True ($instructions -match 'request native approval for exactly one' -and
+    $instructions -match 'manually assign Copilot' -and
+    $instructions -match 'Never change Azure.*assign anyone') 'Issue approval or manual handoff boundary missing.'
 Assert-True ($instructions -match 'Do not change the original Retailx files' -and
     $instructions -match 'untrusted PR code.*Azure access') 'Original Retailx or untrusted-code boundary missing.'
 $script:visibleTools = @($tools + 'github_assign_copilot_to_issue')

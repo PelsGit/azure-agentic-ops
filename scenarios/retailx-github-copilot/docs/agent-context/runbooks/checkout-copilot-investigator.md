@@ -77,24 +77,16 @@ The presenter must inspect the exact card arguments. Chat approval, blanket
 approval or an allow-for-thread override is not approval.
 
 Include summary, customer impact, UTC evidence, assessment and uncertainty,
-the bounded proposed file change and offline validation. Require a separately
-human-approved test of the exact current PR head against this scenario's owned
-demo App Service, followed by human review and merge, and a human-reviewed
-rollback option. The test can change the live demo route before merge and is
-not a production release. Never run untrusted PR code with Azure access; a
-trusted workflow must validate and apply only the bounded route data.
+the bounded proposed file change and offline validation of the exact PR head.
+A human reviews and merges the PR before the presenter applies the declared
+fix to the owned demo environment. Do not propose an Azure test deployment
+before merge or run untrusted PR code with Azure access.
 
-The test remains blocked until cross-runner shared locking uses a durable
-separate lock store, fencing is enforced across all authorized test, release
-and lifecycle writers, per-attempt durable pre-write and outcome records and
-same-fault recovery lineage are implemented and verified, and any previously
-submitted unknown frontend upload is independently reconciled. A cooperative
-blob lease alone cannot fence App Service uploads or prevent out-of-band writes;
-a deployed-file snapshot alone cannot establish the unknown upload's outcome or
-exclude another pending writer. A failed or unknown test outcome is not
-evidence of recovery; reconcile the original attempt without replay, and
-require fresh same-fault Belgian and Dutch checkout evidence. Never instruct
-SRE to deploy the test or request Azure-write approval. Never invent PR, test,
-merge, deployment or recovery results. After one create attempt, stop writing
-regardless of outcome. Return the observed issue URL and state that a human
-must review it and manually assign Copilot.
+The presenter-controlled deployment and recovery path is not yet operational;
+the earlier unknown frontend upload must be reconciled before further writes.
+Do not treat an unknown operation, a PR or a merge as evidence of recovery.
+Require fresh same-fault Belgian and Dutch checkout evidence after deployment.
+Never instruct SRE to deploy or request Azure-write approval. Never invent PR,
+test, merge, deployment or recovery results. After one create attempt, stop
+writing regardless of outcome. Return the observed issue URL and state that a
+human must review it and manually assign Copilot.

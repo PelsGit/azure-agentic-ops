@@ -17,9 +17,9 @@ checkout evidence; a merged PR by itself does not prove recovery.
 **Status: under construction.** The independent deployment and complete
 SRE-to-Copilot handoff have not yet been verified. Do not use the original
 Retailx lifecycle, branch, environment, state or credentials for this
-scenario. Fault and release operations remain blocked while the shared
-single-target safety controls are incomplete. Setup must end healthy; only the
-presenter injects a fault.
+scenario. Fault and recovery deployments remain blocked while the presenter-controlled
+single-target path is incomplete and the unknown frontend upload is unresolved.
+Setup must end healthy; only the presenter injects a fault.
 
 ## Prepare the isolated estate
 
@@ -72,8 +72,8 @@ See the [presenter guide](docs/presenter-guide.md) and
 
 ## Teardown
 
-Once operations have settled, any incident is resolved, and the shared
-single-target safety controls are complete, run:
+Once operations have settled, any incident is resolved, and the
+presenter-controlled lifecycle is complete, run:
 
 ```powershell
 & $demo Down -SubscriptionId $sub -EnvironmentName $environment

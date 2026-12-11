@@ -11,8 +11,9 @@ demo because repository administrators can change them:
 
 - GitHub Actions is enabled. `main` requires one approving review and the
   rule applies to administrators.
-- The `retailx-copilot-test` and `retailx-copilot-prod` environments allow
-  `main` and require `PelsGit` as a deployment reviewer.
+- The previously prepared `retailx-copilot-test` and `retailx-copilot-prod`
+  environments allow `main` and require `PelsGit` as a deployment reviewer.
+  The simplified flow does not use a pre-merge Azure test deployment.
 - The labels `retailx-copilot-incident`, `retailx-copilot-fault` and
   `retailx-copilot-test-deploy` exist.
 
@@ -25,14 +26,13 @@ demo because repository administrators can change them:
 3. Configure the SRE Agent's GitHub MCP connector as described in the
    [scenario README](../README.md). Token creation and entry belong in the
    native GitHub and SRE interfaces, not chat or repository files.
-4. Provision and verify least-privilege Azure identities for the test and
-   production gates against this scenario's owned App Service, then configure
-   the matching environment variables. **This integration is not yet
-   complete.** A reviewer-approved PR test can change the live demo route
-   before merge. Do not use original Retailx credentials or execute untrusted
-   PR code with Azure access.
+4. Finish the presenter-controlled, post-merge deployment path for this
+   scenario's owned App Service. **This integration is not yet complete.**
+   No separate test environment or pre-merge Azure deployment is needed.
+   Do not use original Retailx credentials or execute untrusted PR code with
+   Azure access.
 5. Verify the merged scenario workflows and complete a live rehearsal before
-   treating the fault, exact-head test, release or alert as operational.
+   treating the fault, issue handoff, fix deployment or alert as operational.
 
 The environment approval is separate from the required human PR review.
 Passing a workflow alone does not establish a successful customer checkout.
