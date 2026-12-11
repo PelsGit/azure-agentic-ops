@@ -26,7 +26,6 @@ def load(name: str, relative: str):
 
 
 backend = load("checkout_price_backend", "app/checkout/onprem/price_backend.py")
-chaos = load("checkout_latency_chaos", "chaos/checkout_latency.py")
 
 
 @pytest.fixture
@@ -168,36 +167,3 @@ def test_architecture_assets_and_process_health_never_call_price_service(monkeyp
     assert client.get("/azure-cosmos.svg").status_code == 404
     assert client.get("/../app.py").status_code == 404
     assert calls == []
-
-
-@pytest.mark.parametrize("environment", ["Checkout01", "c1", "checkout01-x", "a" * 13])
-def test_chaos_rejects_invalid_environment_before_azure(environment, monkeypatch):
-    called = []
-    monkeypatch.setattr(chaos.subprocess, "run", lambda *args, **kwargs: called.append(args))
-    monkeypatch.setattr(sys, "argv", ["checkout_latency.py", "--inject", "--subscription", "s",
-                                      "--environment", environment])
-    with pytest.raises(SystemExit):
-        chaos.main()
-    assert called == []
-
-
-@pytest.mark.parametrize("scenario", ["latency", "service"])
-def test_chaos_delegates_to_shared_admission_and_undo(monkeypatch, scenario):
-    calls = []
-
-    def fake_run(args, **kwargs):
-        calls.append(args)
-        assert kwargs["timeout"] == 900
-        return type("Result", (), {"returncode": 0})()
-
-    monkeypatch.setattr(chaos.shutil, "which", lambda _: "pwsh")
-    monkeypatch.setattr(chaos.subprocess, "run", fake_run)
-    for flag, expected in (("--inject", "Inject"), ("--undo", "Undo")):
-        calls.clear()
-        monkeypatch.setattr(sys, "argv", ["checkout_latency.py", flag, "--subscription", "s",
-                                          "--environment", "checkout01", "--scenario", scenario])
-        chaos.main()
-        assert len(calls) == 1
-        assert calls[0][4] == expected
-        assert calls[0][calls[0].index("-Scenario") + 1] == scenario
-        assert "Invoke-CheckoutDemo.ps1" in calls[0][3]

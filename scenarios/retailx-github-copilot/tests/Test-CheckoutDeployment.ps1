@@ -330,22 +330,10 @@ $result = Invoke-CheckoutEnableAlert -State $state
 Assert-Test ($result.status -ceq 'EnabledObserved' -and $script:patches -eq 1 -and $script:sreChecks -eq 2 -and
     -not $state['pendingAlertEnable']) 'Fresh verified evidence must result in one observed enablement.'
 
-Reset-AlertTest
-$attempt = [guid]'66666666-6666-4666-8666-666666666666'
-$result = Invoke-CheckoutEnableAlert -State $state -FenceAttemptId $attempt
-Assert-Test ($result.status -ceq 'EnabledObserved' -and $result.fenceReceipt.attemptId -ceq $attempt.ToString() -and
-    $result.fenceReceipt.providerRequestId -ceq '77777777-7777-4777-8777-777777777777') `
-    'A fenced alert write must retain a terminal receipt for the exact submitted attempt.'
-Reset-AlertTest
-$script:invalidReceipt = $true
-$failure = $null
-try { $null = Invoke-CheckoutEnableAlert -State $state -FenceAttemptId $attempt } catch { $failure = $_ }
-Assert-Test ($failure.Exception.Message -like '*same-attempt evidence*' -and $state.pendingAlertEnable -and
-    $script:patches -eq 1) 'A mismatched provider receipt must retain the alert journal without replay.'
 
 Reset-AlertTest
 $state.pendingFrontend = @{}
-Assert-AlertRejected 'pendingFrontend is unsettled or unrecognized'
+Assert-AlertRejected 'pendingFrontend is unsettled'
 Assert-Test ($script:patches -eq 0 -and $script:sreChecks -eq 0) `
     'An unfamiliar frontend journal must block alert writes before remote checks.'
 $state.Remove('pendingFrontend')
@@ -535,46 +523,16 @@ function Invoke-Az {
     $script:releaseRequests++
     throw 'Unexpected Azure request.'
 }
-foreach ($journal in @(
-        @{ pendingFrontend = $true },
-        @{ pendingFrontend = @{} },
-        @{ pendingFrontend = $false; releaseProof = @{ verified = $true; head = 'stale' } },
-        @{ pendingFrontend = $false; releaseProof = @{ verified = $true; head = 'current' } }
-    )) {
+foreach ($journal in @(@{ pendingFrontend = $true }, @{ pendingFrontend = @{} }, @{ pendingSre = @{ id = 'x' } })) {
     $state = $journal
     $before = $state | ConvertTo-Json -Depth 20 -Compress
-    foreach ($action in @('Down', 'Undo')) {
-        $failure = $null
-        try {
-            if ($action -ceq 'Down') { Invoke-Down } else { Invoke-CheckoutFault -Undo }
-        } catch { $failure = $_ }
-        Assert-Test ($null -ne $failure -and
-            ($failure.Exception.Message -like '*outcome*' -or $failure.Exception.Message -like '*route-write safety*') -and
-            $script:releaseRequests -eq 0 -and $script:legacyWrites -eq 0 -and
-            ($state | ConvertTo-Json -Depth 20 -Compress) -ceq $before) `
-            "$action must block without requests or journal changes, even with cached proof."
-    }
+    $failure = $null
+    try { Invoke-Down } catch { $failure = $_ }
+    Assert-Test ($null -ne $failure -and $failure.Exception.Message -like '*outcome*' -and
+        $script:releaseRequests -eq 0 -and $script:legacyWrites -eq 0 -and
+        ($state | ConvertTo-Json -Depth 20 -Compress) -ceq $before) `
+        'Down must block an unsettled journal without requests or journal changes.'
 }
-$failure = $null
-try { Invoke-CheckoutAlertAdmission -State $state } catch { $failure = $_ }
-Assert-Test ($failure.Exception.Message -like '*owned fence binding*' -and
-    $script:releaseRequests -eq 0 -and $script:legacyWrites -eq 0) `
-    'Alert admission must not enable an alert while GitHub route writers cannot be fenced.'
-$state = @{
-    activeFault = @{ scenario = 'latency'; phase = 'verify-recovery'; changeRef = 'old-fault' }
-    releaseProof = @{ verified = $true; head = 'current' }
-}
-$before = $state | ConvertTo-Json -Depth 20 -Compress
-$failure = $null
-try {
-    $null = Get-CheckoutRecoveryBoundary -State $state `
-        -Settings @{ PRICE_ROUTE_BE = 'primary'; PRICE_ROUTE_NL = 'primary'; ROUTE_CHANGE_REF = 'baseline' } `
-        -Routes @{ BE = 'primary'; NL = 'primary' } -Service @{}
-} catch { $failure = $_ }
-Assert-Test ($failure.Exception.Message -like '*route-write safety*' -and $script:releaseRequests -eq 0 -and
-    $script:legacyWrites -eq 0 -and ($state | ConvertTo-Json -Depth 20 -Compress) -ceq $before) `
-    'Observed primary routes and cached proof must not settle or modify a latency fault.'
-
 function Test-Path { param([string]$LiteralPath) return $LiteralPath -ceq $statePath }
 $state = @{ pendingFrontend = $true; phase = 'deployed' }
 $before = $state | ConvertTo-Json -Depth 20 -Compress
@@ -610,20 +568,16 @@ foreach ($pending in @($true, @{}, $false)) {
     }
     $before = $state | ConvertTo-Json -Depth 20 -Compress
     $ready = Invoke-Ready
-    $expectedBlocker = if ($pending -is [bool] -and -not $pending) {
-        '*route-write safety*'
-    } else { '*Frontend publication is unsettled*' }
-    Assert-Test (-not $ready.ready -and $ready.blockers -like $expectedBlocker -and
+    $settled = $pending -is [bool] -and -not $pending
+    Assert-Test ($ready.ready -eq $settled -and ($settled -or $ready.blockers -like '*Frontend publication is unsettled*') -and
         $script:legacyWrites -eq 0 -and ($state | ConvertTo-Json -Depth 20 -Compress) -ceq $before) `
-        'Healthy endpoints must not turn an unresolved or unfamiliar frontend journal into readiness.'
+        'Only a settled frontend journal with healthy primary evidence is ready; Ready never writes state.'
 }
-$state.pendingFrontend = $false
-$state.activeFault = @{ scenario = 'latency'; phase = 'verify-recovery'; changeRef = 'old-fault' }
-$state.releaseProof = @{ verified = $true; head = 'current' }
-$before = $state | ConvertTo-Json -Depth 20 -Compress
+function Invoke-WebRequest {
+    return @{ StatusCode = 200; Content = '{"routes":{"BE":"legacy","NL":"primary"}}' }
+}
 $ready = Invoke-Ready
-Assert-Test (-not $ready.ready -and $ready.blockers -like '*route-write safety*' -and
-    $script:legacyWrites -eq 0 -and ($state | ConvertTo-Json -Depth 20 -Compress) -ceq $before) `
-    'Ready must not clear an active fault using primary routes or an unbound success proof.'
+Assert-Test (-not $ready.ready -and $ready.blockers -like '*human-reviewed fix PR*' -and $script:legacyWrites -eq 0) `
+    'A legacy BE route must block readiness and point to the reviewed fix PR, never a direct undo.'
 
 [pscustomobject]@{ checks = $script:checks; result = 'Passed (mocked Azure; no resource changes)' }

@@ -185,19 +185,18 @@ function Complete-CheckoutAlertObservation {
 }
 
 function Invoke-CheckoutEnableAlert {
-    param([Parameter(Mandatory)][hashtable]$State, [guid]$FenceAttemptId = [guid]::Empty)
+    <#
+    .SYNOPSIS
+    Enable the owned latency alert once after fresh telemetry and a verified SRE profile.
+    #>
+    param([Parameter(Mandatory)][hashtable]$State)
     $started = [DateTimeOffset]::UtcNow
     if ($State['pendingAlertEnable']) { throw 'ObserveAlert must settle the prior alert write; do not replay.' }
-    if ($null -ne $State['pendingFrontend'] -and
-        ($State['pendingFrontend'] -isnot [bool] -or $State['pendingFrontend'])) {
-        throw 'Cannot enable the alert while pendingFrontend is unsettled or unrecognized.'
-    }
-
-    foreach ($key in @('pendingSre', 'pendingArcCommand', 'pendingArcBootstrap', 'pendingArcMonitoring',
-            'pendingFrontend', 'pendingGroupDelete', 'pendingCleanup', 'activeFault')) {
+    foreach ($key in @('pendingFrontend', 'pendingSre', 'pendingArcCommand', 'pendingArcBootstrap', 'pendingArcMonitoring',
+            'pendingGroupDelete', 'pendingCleanup', 'activeFault')) {
         if ($State[$key]) { throw "Cannot enable the alert while $key is unsettled." }
     }
-    if ($State.phase -cne 'ready-pending-telemetry') { throw 'Checkout provisioning is not complete.' }
+    if ($State.phase -cne 'ready-pending-telemetry') { throw 'Checkout provisioning is not complete; run PublishFrontend.' }
     $null = Assert-CheckoutSreReady -State $State
     Assert-CheckoutAlertDependency -State $State
     Wait-CheckoutAlertSample -State $State -After $started
@@ -212,83 +211,8 @@ function Invoke-CheckoutEnableAlert {
     $State.pendingAlertEnable = @{ kind = 'enable'; alertId = $current.id; ownerToken = $State.ownerToken
         etag = $current.etag; startedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
     Save-RetailState $State $statePath
-    $write = @{
-        Resource = 'https://management.azure.com/'; Method = 'PATCH'; IfMatch = $current.etag
-        Uri = "https://management.azure.com$($current.id)?api-version=2023-03-15-preview"
-        Body = @{ properties = @{ enabled = $true } }
-    }
-    if ($FenceAttemptId -ne [guid]::Empty) {
-        $write.RawResponse = $true
-        $write.ClientRequestId = $FenceAttemptId
-    }
-    $response = Invoke-TokenRequest @write
-    $receipt = $null
-    if ($FenceAttemptId -ne [guid]::Empty) {
-        $providerId = [guid]::Empty
-        $echo = [string]$response.Headers['x-ms-client-request-id']
-        $responseBody = $response.Content | ConvertFrom-Json -AsHashtable
-        if ($response.StatusCode -ne 200 -or
-            -not [guid]::TryParse([string]$response.Headers['x-ms-request-id'], [ref]$providerId) -or
-            $providerId -eq [guid]::Empty -or ($echo -and $echo -ine $FenceAttemptId.ToString()) -or
-            $responseBody.id -ine $current.id -or $responseBody.properties.enabled -ne $true) {
-            throw 'Alert response lacks terminal same-attempt evidence; retain the alert and fence journals.'
-        }
-        $receipt = @{
-            terminal = $true; attemptId = $FenceAttemptId.ToString()
-            clientRequestId = $FenceAttemptId.ToString(); providerRequestId = $providerId.ToString()
-            resourceId = $current.id
-        }
-    }
-    $observed = Complete-CheckoutAlertObservation -State $State
-    if ($receipt) { $observed | Add-Member -NotePropertyName fenceReceipt -NotePropertyValue $receipt }
-    return $observed
-}
-
-function Invoke-CheckoutAlertAdmission {
-    param([Parameter(Mandatory)][hashtable]$State)
-    foreach ($key in @('pendingFrontend', 'pendingFence', 'pendingSre', 'pendingArcCommand',
-            'pendingArcBootstrap', 'pendingArcMonitoring', 'pendingAlertEnable', 'pendingGroupDelete',
-            'pendingCleanup', 'activeFault')) {
-        $pending = $State[$key]
-        if ($null -ne $pending -and ($pending -isnot [bool] -or $pending -ne $false)) {
-            throw "Cannot admit alert enablement while $key is unsettled or unrecognized."
-        }
-    }
-    if ($State['phase'] -cne 'ready-pending-telemetry' -or
-        $State['fenceBinding'] -isnot [System.Collections.IDictionary]) {
-        throw 'Alert admission requires a completed checkout and an owned fence binding.'
-    }
-    $binding = @{}
-    foreach ($key in $State.fenceBinding.Keys) { $binding[$key] = $State.fenceBinding[$key] }
-    if ($binding['storageCreatedAtUtc'] -is [datetime]) {
-        if ($binding.storageCreatedAtUtc.Kind -ne [DateTimeKind]::Utc) {
-            throw 'Fence storage creation time must be UTC.'
-        }
-        $binding.storageCreatedAtUtc = $binding.storageCreatedAtUtc.ToString('o')
-    }
-    $appId = "$($State.outputs.resourceGroupId)/providers/Microsoft.Web/sites/$($State.outputs.webAppName)"
-    if ($binding['subscriptionId'] -ine $State.subscriptionId -or
-        $binding['environmentName'] -cne $State.environmentName -or
-        $binding['ownerToken'] -ine $State.ownerToken -or $binding['appId'] -ine $appId) {
-        throw 'Fence binding does not match the owned checkout journal.'
-    }
-    Assert-CheckoutFenceBinding -Binding $binding
-    $expected = Get-CheckoutFenceSnapshot -Binding $binding
-    $attempt = [guid]::NewGuid()
-    $State.pendingFence = @{ id = $attempt.ToString(); operation = 'EnableAlert'
-        startedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
-    Save-RetailState $State $statePath
-    $handle = Start-CheckoutFenceAttempt -Binding $binding -Operation EnableAlert -SourceRevision lifecycle `
-        -ExpectedRoutes $expected -DesiredRoutes $expected -AttemptId $attempt
-    $observed = Invoke-CheckoutEnableAlert -State $State -FenceAttemptId $attempt
-    if ($observed.status -cne 'EnabledObserved' -or -not $observed.fenceReceipt) {
-        throw 'Alert enablement has no verified same-attempt receipt; retain the fence.'
-    }
-    $receipt = $observed.fenceReceipt
-    $verify = { param($id) return $receipt }.GetNewClosure()
-    $null = Complete-CheckoutFenceAttempt -Handle $handle -VerifyTerminal $verify
-    $State.pendingFence = $null
-    Save-RetailState $State $statePath
-    return [pscustomobject]@{ status = $observed.status; alertRuleId = $observed.alertRuleId
-        routing = $observed.routing; fence = 'Same-attempt terminal evidence verified.' }
+    $null = Invoke-TokenRequest -Resource 'https://management.azure.com/' -Method PATCH -IfMatch $current.etag `
+        -Uri "https://management.azure.com$($current.id)?api-version=2023-03-15-preview" `
+        -Body @{ properties = @{ enabled = $true } }
+    return Complete-CheckoutAlertObservation -State $State
 }

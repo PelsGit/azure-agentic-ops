@@ -3,11 +3,13 @@
 .SYNOPSIS
 Lifecycle for the independent Retailx GitHub Copilot checkout scenario.
 .DESCRIPTION
-Up deploys the isolated checkout and publishes its front end. SRE configuration is a separate
-explicit operation. EnableAlert requires fresh telemetry and a verified SRE profile; actual alert
-delivery still requires live rehearsal. Fault injection remains unavailable pending reviewed-route provenance.
+Up deploys the isolated checkout and publishes its front end; PublishFrontend republishes it
+idempotently. SRE configuration is a separate explicit operation. EnableAlert requires fresh
+telemetry and a verified SRE profile. This lifecycle never changes price routes: the latency fault
+and its fix are reviewed pull requests to infra/checkout/price-routes.json, applied by the
+environment-gated route deploy workflow.
 .PARAMETER Action
-Preflight, Up, Ready, Inject, Undo, Down, ProbeArc, ObserveArc, ObserveFrontend, ConfigureSre, VerifySre, ObserveSre, EnableAlert or ObserveAlert.
+Preflight, Up, PublishFrontend, Ready, Down, ProbeArc, PrepareArc, ObserveArc, ObserveFrontend, ConfigureSre, VerifySre, ObserveSre, EnableAlert or ObserveAlert.
 .PARAMETER Location
 Region for a fresh environment (default swedencentral). Later commands use the saved region.
 An explicit different region is rejected until owned teardown completes.
@@ -15,8 +17,7 @@ An explicit different region is rejected until owned teardown completes.
 Required for a fresh deployment; enables the evaluation-only Arc-on-Azure backend.
 .PARAMETER AlertsOnly
 Not supported by this scenario.
-.PARAMETER Scenario
-Only latency is supported.
+
 .PARAMETER AlertEmail
 Alert recipient for Up. Defaults to RETAILTX_ALERT_EMAIL. Never committed.
 .PARAMETER IssueRepository
@@ -26,14 +27,13 @@ ConfigureSre: exact SRE Agent GitHub connector issue tool names.
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
 param(
-    [Parameter(Mandatory, Position = 0)][ValidateSet('Preflight', 'Up', 'Ready', 'Inject', 'Undo', 'Down', 'ProbeArc', 'ObserveArc', 'ObserveFrontend', 'ConfigureSre', 'VerifySre', 'ObserveSre', 'EnableAlert', 'ObserveAlert')][string]$Action,
+    [Parameter(Mandatory, Position = 0)][ValidateSet('Preflight', 'Up', 'PublishFrontend', 'Ready', 'Down', 'ProbeArc', 'PrepareArc', 'ObserveArc', 'ObserveFrontend', 'ConfigureSre', 'VerifySre', 'ObserveSre', 'EnableAlert', 'ObserveAlert')][string]$Action,
     [Parameter(Mandatory)][guid]$SubscriptionId,
     [string]$EnvironmentName = 'checkout01',
     [ValidatePattern('^[a-z][a-z0-9]+$')][string]$Location,
     [string]$AlertEmail = $env:RETAILTX_ALERT_EMAIL,
     [switch]$WithArc,
     [switch]$AlertsOnly,
-    [ValidateSet('latency')][string]$Scenario = 'latency',
     [ValidateRange(1, 30)][int]$RetentionDays = 7,
     [ValidatePattern('^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$')][string]$IssueRepository,
     [ValidatePattern('^[A-Za-z0-9_.:-]+$')][string[]]$SreIssueTools = @()
@@ -44,7 +44,6 @@ Import-Module (Join-Path $PSScriptRoot '..\..\..\scripts\Azure.Common.psm1') -Fo
 . (Join-Path $PSScriptRoot 'checkout\Checkout.Arc.ps1')
 . (Join-Path $PSScriptRoot 'checkout\Checkout.Service.ps1')
 . (Join-Path $PSScriptRoot 'checkout\Checkout.Faults.ps1')
-. (Join-Path $PSScriptRoot 'checkout\Checkout.Fence.ps1')
 . (Join-Path $PSScriptRoot 'checkout\Checkout.Sre.ps1')
 . (Join-Path $PSScriptRoot 'checkout\Checkout.Readiness.ps1')
 . (Join-Path $PSScriptRoot 'checkout\Checkout.Cleanup.ps1')
@@ -211,7 +210,6 @@ function Invoke-Up {
     param([switch]$ValidateOnly)
     $previous = if (Test-Path -LiteralPath $statePath) { Get-CheckoutState } else { $null }
     if ($previous) { throw 'This generation already has a journal. Do not replay Up; retain state and reconcile the original operation before considering cleanup.' }
-    if (-not $ValidateOnly) { Assert-CheckoutReleaseSafety }
     if (-not $ValidateOnly -and -not $PSCmdlet.ShouldProcess($groupName, 'Deploy the checkout environment')) { return }
     if (-not $AlertEmail -or $AlertEmail -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') {
         throw 'Provide -AlertEmail or RETAILTX_ALERT_EMAIL for the alert action group.'
@@ -330,10 +328,9 @@ function Invoke-Ready {
     $blockers = [Collections.Generic.List[string]]::new()
     if ($null -ne $state['pendingFrontend'] -and
         ($state['pendingFrontend'] -isnot [bool] -or $state['pendingFrontend'])) {
-        $blockers.Add('Frontend publication is unsettled; use ObserveFrontend and retain the ownership journal.')
+        $blockers.Add('Frontend publication is unsettled; run PublishFrontend (idempotent republish).')
     }
-    if ($null -ne $state['pendingFence']) { $blockers.Add('A fence attempt is unsettled; retain ownership state.') }
-    try { Assert-CheckoutReleaseSafety } catch { $blockers.Add($_.Exception.Message) }
+
     $health = $null
     try {
         $health = Invoke-WebRequest -Uri "$($state.outputs.webAppUrl)/health" -TimeoutSec 30 -SkipHttpErrorCheck
@@ -346,11 +343,11 @@ function Invoke-Ready {
     $routes = if ($health -and $health.StatusCode -eq 200) { ($health.Content | ConvertFrom-Json).routes } else { $null }
     if ($health -and -not $routes) { $blockers.Add("Checkout front end health returned HTTP $($health.StatusCode).") }
     elseif ($routes -and ($routes.BE -cne 'primary' -or $routes.NL -cne 'primary')) {
-        $blockers.Add('A fault is active (route is not primary). Recovery requires a reconciled, human-approved GitHub route workflow; direct Undo is disabled.')
+        $blockers.Add("The running app reports BE=$($routes.BE), NL=$($routes.NL). Restore primary through a human-reviewed fix PR to price-routes.json and the approved route deploy.")
     }
     $settings = Get-CheckoutRouteSettings $state
     if ($settings['PRICE_ROUTE_BE'] -cne 'primary' -or $settings['PRICE_ROUTE_NL'] -cne 'primary') {
-        $blockers.Add('ARM app settings are not both primary; application workers may still show an old configuration.')
+        $blockers.Add('ARM app settings are not both primary; merge the reviewed route fix and approve the route deploy.')
     }
     $service = $null
     if ($state.schemaVersion -eq 2 -and $state.enableArc) {
@@ -360,18 +357,13 @@ function Invoke-Ready {
         if ($extensions.Count) { $blockers.Add('Native Azure VM extensions are present on the Arc evaluation host.') }
         if ($state.pendingArcCommand) { $blockers.Add('An Arc command is unsettled; use ObserveArc.') }
     }
-    $after = $null
-    if ($state.schemaVersion -eq 2 -and $state.activeFault) {
-        try {
-            $after = Get-CheckoutRecoveryBoundary $state $settings $routes $service
-        } catch { $blockers.Add($_.Exception.Message) }
-    }
-    $latency = Get-CheckoutLatency $state -After $after
+    # Any legacy-route or failed sample in the window blocks readiness, so a pass is fresh recovery evidence.
+    $latency = Get-CheckoutLatency $state
     foreach ($country in @('BE', 'NL')) {
         $row = $latency[$country]
         if (-not $row -or $row.n -lt 5) {
             $count = if ($row) { $row.n } else { 0 }
-            $blockers.Add("Only $count fresh $country checkout samples (need 5 in 5 minutes, after recovery when a fault is recorded). Wait for traffic and ingestion, then rerun Ready; do not reinject.")
+            $blockers.Add("Only $count fresh $country checkout samples (need 5 in 5 minutes). Wait for traffic and ingestion, then rerun Ready.")
         }
         else {
             if ($row.p95 -ge 500) { $blockers.Add("$country checkout p95 is $($row.p95) ms; baseline should be below 500 ms.") }
@@ -394,24 +386,6 @@ function Invoke-Ready {
         if ($alertsOnlyMode) { $blockers.Add('Other SRE Agents are active or not confirmed stopped. Cannot guarantee alerts-only intake; stop or isolate them before this demo.') }
         else { Write-Warning "Other SRE Agents are running: $($running -join ', '). Overlapping subscription intake is possible; verify their response filters." }
     }
-    if ($state.schemaVersion -eq 2 -and $state.activeFault -and $blockers.Count -eq 0) {
-        if ($state.activeFault.scenario -eq 'service' -and
-            $state.activeFault.phase -cne 'admission-failed' -and
-            (-not $service -or -not $service.marker -or $service.marker.runId -cne $state.activeFault.runId -or
-                $service.marker.actor -cne $state.activeFault.actor)) {
-            $blockers.Add('Healthy service evidence does not match the current fault run.')
-        } elseif (-not $after -or $state.activeFault.phase -notin @('injected', 'verify-recovery', 'admission-failed')) {
-            $blockers.Add('Fault admission outcome is unsettled; use its exact Undo before reuse.')
-        } else {
-            if ($state.activeFault.phase -ceq 'admission-failed' -and
-                (-not $service.marker -or $service.marker.runId -cne $state.activeFault.runId)) {
-                $state.activeFault.outcome = 'AdmissionNotApplied'
-            }
-            $state.lastFault = $state.activeFault
-            $state.activeFault = $null
-            Save-RetailState $state $statePath
-        }
-    }
     [pscustomobject]@{
         ready = ($blockers.Count -eq 0); blockers = @($blockers); checkoutUrl = $state.outputs.webAppUrl
         routes = $routes
@@ -422,16 +396,39 @@ function Invoke-Ready {
     }
 }
 
+function Invoke-PublishFrontend {
+    <# Idempotent republish of the same front-end ZIP, as the original Retailx lifecycle does. #>
+    $state = Get-CheckoutState
+    if ($state.phase -cnotin @('deployed', 'ready-pending-telemetry')) { throw "Unexpected phase '$($state.phase)'; run Up first." }
+    $group = Invoke-Az @('group', 'show', '--name', $groupName)
+    if ($group.tags.managedBy -cne 'invoke-retailxgh-checkout' -or $group.tags.demo -cne 'retailx-github-copilot' -or
+        $group.tags.ownerToken -cne $state.ownerToken) { throw 'Resource group is not owned by this lifecycle; refusing.' }
+    if (-not $PSCmdlet.ShouldProcess($state.outputs.webAppName, 'Publish the checkout front end')) { return }
+    Publish-Frontend $state
+    $deadline = [DateTimeOffset]::UtcNow.AddMinutes(6)
+    $routes = $null
+    do {
+        try { $routes = (Invoke-RestMethod -Uri "$($state.outputs.webAppUrl)/health" -TimeoutSec 20).routes }
+        catch { Start-Sleep -Seconds 15 }
+    } while (-not $routes -and [DateTimeOffset]::UtcNow -lt $deadline)
+    if (-not $routes) { throw 'Front end published but /health did not answer; rerun PublishFrontend.' }
+    $state = Get-CheckoutState
+    $state.phase = 'ready-pending-telemetry'
+    $state.updatedAt = [DateTimeOffset]::UtcNow.ToString('o')
+    Save-RetailState $state $statePath
+    [pscustomobject]@{ checkoutUrl = $state.outputs.webAppUrl; routes = $routes
+        next = 'Generate traffic, run Ready, then ConfigureSre, VerifySre and EnableAlert.' }
+}
+
 function Invoke-Down {
     $state = Get-CheckoutState
-    if ($null -ne $state['pendingFence'] -or $state['pendingSre'] -or $state['pendingArcCommand'] -or $state['pendingArcBootstrap'] -or
+    if ($state['pendingSre'] -or $state['pendingArcCommand'] -or $state['pendingArcBootstrap'] -or
         $state['pendingArcMonitoring'] -or $state['pendingAlertEnable'] -or
         ($null -ne $state['pendingFrontend'] -and
             ($state['pendingFrontend'] -isnot [bool] -or $state['pendingFrontend']))) {
         throw 'An operation has an unknown or pending outcome. Observe and reconcile it before cleanup; retain state.'
     }
     if ($state['activeFault']) { throw 'A fault is active or unsettled; reconcile it before cleanup.' }
-    Assert-CheckoutReleaseSafety
     if (-not $PSCmdlet.ShouldProcess($groupName, 'Delete the checkout demo environment')) { return }
     if ($state['ownsMonitorSettings']) { throw 'Unexpected shared Monitor settings ownership; refusing automatic cleanup.' }
     $exists = Invoke-Az @('group', 'exists', '--name', $groupName)
@@ -501,14 +498,11 @@ switch ($Action) {
     'Preflight' { Invoke-Up -ValidateOnly }
     'Up' { Invoke-Up }
     'Ready' { Invoke-Ready }
-    'Inject' {
-        throw 'Injection is disabled: a reviewed route revision and provenance-verified deployment are required.'
-    }
-    'Undo' { Invoke-CheckoutFault -Undo }
+    'PublishFrontend' { Invoke-PublishFrontend }
+    'PrepareArc' { Invoke-PrepareArc }
     'Down' { Invoke-Down }
     'ProbeArc' {
         $state = Get-CheckoutState
-        Assert-CheckoutReleaseSafety
         if (-not $state.enableArc) { throw 'This deployment has no Arc host.' }
         if ($PSCmdlet.ShouldProcess($state.outputs.arcMachineId, 'Run a read-only Arc delivery probe')) {
             $result = Invoke-CheckoutArcCommand $state -Operation 'probe' -Script @'
@@ -525,7 +519,6 @@ printf '\ncheckout-arc-probe-ok\n'
     }
     'ObserveArc' {
         $state = Get-CheckoutState
-        Assert-CheckoutReleaseSafety
         if (-not $state.pendingArcCommand) {
             [pscustomobject]@{ status = 'NoPendingCommand'; nextAction = 'Ready'
                 next = 'No command was submitted. Run Ready to determine any remaining preparation or recovery blockers.' }
@@ -541,7 +534,6 @@ printf '\ncheckout-arc-probe-ok\n'
     }
     'ConfigureSre' {
         $state = Get-CheckoutState
-        Assert-CheckoutReleaseSafety
         if ($state['pendingAlertEnable']) { throw 'Observe the pending alert operation before changing SRE configuration.' }
         if (-not $IssueRepository -or $SreIssueTools.Count -ne 3) {
             throw 'Provide -IssueRepository and the three exact issue-only connector tool names in -SreIssueTools.'
@@ -552,15 +544,15 @@ printf '\ncheckout-arc-probe-ok\n'
         }
     }
     'VerifySre' { $state = Get-CheckoutState; Assert-CheckoutSreReady -State $state }
-    'ObserveSre' { $state = Get-CheckoutState; Assert-CheckoutReleaseSafety; Complete-CheckoutSreObservation -State $state }
+    'ObserveSre' { $state = Get-CheckoutState; Complete-CheckoutSreObservation -State $state }
     'ObserveFrontend' { $state = Get-CheckoutState; Get-CheckoutFrontendObservation -State $state }
     'EnableAlert' {
         $state = Get-CheckoutState
         if ($PSCmdlet.ShouldProcess($state.outputs.alertRuleId, 'Enable the owned checkout latency alert after fresh verification')) {
-            Invoke-CheckoutAlertAdmission -State $state
+            Invoke-CheckoutEnableAlert -State $state
         }
     }
-    'ObserveAlert' { $state = Get-CheckoutState; Assert-CheckoutReleaseSafety; Complete-CheckoutAlertObservation -State $state }
+    'ObserveAlert' { $state = Get-CheckoutState; Complete-CheckoutAlertObservation -State $state }
 }
 } finally {
     if ($operationLock) { $operationLock.Dispose() }

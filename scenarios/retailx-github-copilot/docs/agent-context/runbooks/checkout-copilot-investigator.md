@@ -45,13 +45,12 @@ letters, digits, dot, underscore or hyphen before using it as a marker.
 
 The proposed code change may touch only
 `scenarios/retailx-github-copilot/infra/checkout/price-routes.json`: restore
-`PRICE_ROUTE_BE` to `primary` and preserve `PRICE_ROUTE_NL=primary`. Do not
-change the original Retailx files. Before recommending that edit, obtain
-reliable, current repository evidence from the owner that the affected source
-revision actually declares BE as `legacy`. If that evidence is unavailable or
-the file already declares `primary`, say so and stop; an Azure-only fault does
-not establish a meaningful code fix. Do not fetch code using an unapproved
-connector or invent a source revision.
+`PRICE_ROUTE_BE` to `primary` and preserve `PRICE_ROUTE_NL=primary` and
+`ROUTE_CHANGE_REF`. Do not change the original Retailx files. You cannot read
+repository files; the deployed `ROUTE_CHANGE_REF` identifies the reviewed route
+change that the deploy workflow applied from `main`. In the issue, instruct the
+implementer to confirm that the file on `main` declares BE as `legacy` with the
+same reference, and to stop and comment if it does not.
 
 ## One approved issue, no assignment
 
@@ -77,13 +76,13 @@ The presenter must inspect the exact card arguments. Chat approval, blanket
 approval or an allow-for-thread override is not approval.
 
 Include summary, customer impact, UTC evidence, assessment and uncertainty,
-the bounded proposed file change and offline validation of the exact PR head.
-A human reviews and merges the PR before the presenter applies the declared
-fix to the owned demo environment. Do not propose an Azure test deployment
-before merge or run untrusted PR code with Azure access.
+the bounded proposed file change and the expected validation: the pull request
+check `Retailx GitHub Copilot CI` must pass on the exact PR head. A human reviews and
+merges the PR; the merge starts the `Retailx GitHub Copilot Routes Deploy`
+workflow, which waits for a human to approve the `retailx-copilot-deploy`
+environment before applying the declared routes. Do not propose an Azure test
+deployment before merge or run untrusted PR code with Azure access.
 
-The presenter-controlled deployment and recovery path is not yet operational;
-the earlier unknown frontend upload must be reconciled before further writes.
 Do not treat an unknown operation, a PR or a merge as evidence of recovery.
 Require fresh same-fault Belgian and Dutch checkout evidence after deployment.
 Never instruct SRE to deploy or request Azure-write approval. Never invent PR,

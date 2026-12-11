@@ -51,6 +51,7 @@ $script:writes = 0
 $script:throwAfterWrite = $false
 $script:roleDrift = $false
 $script:monitoringContributorPrincipal = $null
+$script:monitoringContributorAtGroup = $false
 $script:missingReaderPrincipal = $null
 $script:duplicateReaderPrincipal = $null
 $script:visibleTools = $tools
@@ -73,7 +74,7 @@ function Invoke-Az {
         $out = @($roles | ForEach-Object { @{ scope = $groupId; roleDefinitionId = "/subscriptions/$subscription/providers/Microsoft.Authorization/roleDefinitions/$_" } })
         if ($script:roleDrift) { $out += @{ scope = $groupId; roleDefinitionId = "/subscriptions/$subscription/providers/Microsoft.Authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c" } }
         if ($script:monitoringContributorPrincipal -eq $Arguments[4]) {
-            $out += @{ scope = "/subscriptions/$subscription"; roleDefinitionId = "/subscriptions/$subscription/providers/Microsoft.Authorization/roleDefinitions/749f88d5-cbae-40b8-bcfc-e573ddc772fa" }
+            $out += @{ scope = $(if ($script:monitoringContributorAtGroup) { $groupId } else { "/subscriptions/$subscription" }); roleDefinitionId = "/subscriptions/$subscription/providers/Microsoft.Authorization/roleDefinitions/749f88d5-cbae-40b8-bcfc-e573ddc772fa" }
         }
         if ($script:missingReaderPrincipal -eq $Arguments[4]) { $out = @($out | Where-Object { $_.roleDefinitionId -notlike '*73c42c96-874c-492b-b04d-ab87d138a893' }) }
         if ($script:duplicateReaderPrincipal -eq $Arguments[4]) { $out += $out[0] }
@@ -114,9 +115,8 @@ $spec = Get-CheckoutSreSpec $state
 Assert-True ($spec.investigator.properties.instructions.Contains('scenarios/retailx-github-copilot/infra/checkout/price-routes.json')) 'Wrong repair path.'
 Assert-True ($spec.investigator.properties.tools -cnotcontains 'RunAzCliWriteCommands') 'Azure write tool exposed.'
 $instructions = $spec.investigator.properties.instructions -replace '\s+', ' '
-Assert-True ($instructions -match '(?s)offline validation of the exact PR head.*human reviews and merges.*presenter applies') 'Human-reviewed, post-merge recovery path missing.'
-Assert-True ($instructions -match 'Do not propose an Azure test deployment before merge' -and
-    $instructions -match '(?s)unknown frontend upload.*reconciled before further writes') 'Single-environment or pending-upload boundary missing.'
+Assert-True ($instructions -match '(?s)exact PR head.*human reviews and merges.*approve the `retailx-copilot-deploy`') 'Human-reviewed, post-merge recovery path missing.'
+Assert-True ($instructions -match 'Do not propose an Azure test deployment before merge') 'Single-environment boundary missing.'
 Assert-True ($instructions -match '(?s)Do not treat an unknown operation.*evidence of recovery' -and
     $instructions -match 'same-fault' -and $instructions -match 'do not replay') 'Recovery outcome or no-replay guidance missing.'
 Assert-True ($instructions -match 'request native approval for exactly one' -and
@@ -133,9 +133,13 @@ $script:roleDrift = $false
 foreach ($principal in @($actionPrincipal, $systemPrincipal)) {
     $script:monitoringContributorPrincipal = $principal
     $previousWrites = $script:writes
-    Assert-Throws { Assert-CheckoutSreReady $state } 'Subscription Monitoring Contributor accepted during verification.' 'Unexpected SRE role or scope, including a possible repair grant; refuse configuration or verification.'
-    Assert-Throws { Invoke-CheckoutConfigureSre $state 'owner/repo' $tools } 'Subscription Monitoring Contributor accepted during configuration.' 'Unexpected SRE role or scope, including a possible repair grant; refuse configuration or verification.'
+    $null = Assert-CheckoutSreReady $state
+    Assert-True ($script:writes -eq $previousWrites) 'Default subscription Monitoring Contributor caused a write.'
+    $script:monitoringContributorAtGroup = $true
+    Assert-Throws { Assert-CheckoutSreReady $state } 'Group-scoped Monitoring Contributor accepted during verification.' 'Unexpected SRE role or scope, including a possible repair grant; refuse configuration or verification.'
+    Assert-Throws { Invoke-CheckoutConfigureSre $state 'owner/repo' $tools } 'Group-scoped Monitoring Contributor accepted during configuration.' 'Unexpected SRE role or scope, including a possible repair grant; refuse configuration or verification.'
     Assert-True ($script:writes -eq $previousWrites -and $state.sreConfigured) 'Role rejection changed configuration or submitted a write.'
+    $script:monitoringContributorAtGroup = $false
     $script:monitoringContributorPrincipal = $null
 
     $script:missingReaderPrincipal = $principal

@@ -103,7 +103,7 @@ function Wait-CheckoutArcCommand {
                 }
                 $State.pendingArcCommand = $null
                 Save-RetailState $State $statePath
-                throw "Arc command finished as $($view.executionState), exit $($view.exitCode). Run Ready to reconcile a failed admission, or use the exact Undo if a service fault remains. No replay was attempted; the receipt is saved."
+                throw "Arc command finished as $($view.executionState), exit $($view.exitCode). Run Ready to reconcile. No replay was attempted; the receipt is saved."
             }
             if ($command.action -ceq 'probe') {
                 if ($view.output -notmatch '(?m)^checkout-arc-probe-ok$' -or -not [string]::IsNullOrWhiteSpace($view.error)) {

@@ -1,44 +1,64 @@
 # GitHub setup
 
-This scenario uses its own GitHub environments and labels. It does not use or
-modify the original Retailx `demo/checkout` branch, baseline tags or
-deployment identity.
+This scenario uses its own workflows, deployment environment, labels and Azure
+identity. It does not use or modify the original Retailx `demo/checkout`
+branch, baseline tags or deployment identity.
 
-## Prepared in this repository
+## Workflows
 
-The following settings were checked during setup; verify them again before a
-demo because repository administrators can change them:
+| Workflow | Trigger | Azure access |
+| --- | --- | --- |
+| `retailx-github-copilot-ci.yml` | Pull requests and pushes touching the scenario | None. Runs tests and validates the route transition against the PR base |
+| `retailx-github-copilot-fault.yml` | Manual dispatch | None. Opens the fault pull request |
+| `retailx-github-copilot-deploy.yml` | Push to `main` changing `price-routes.json`, or manual dispatch in `check` or `apply` mode | OIDC through the `retailx-copilot-deploy` environment, limited to the scenario web app |
 
-- GitHub Actions is enabled. `main` requires one approving review and the
-  rule applies to administrators.
-- The previously prepared `retailx-copilot-test` and `retailx-copilot-prod`
-  environments allow `main` and require `PelsGit` as a deployment reviewer.
-  The simplified flow does not use a pre-merge Azure test deployment.
-- The labels `retailx-copilot-incident`, `retailx-copilot-fault` and
-  `retailx-copilot-test-deploy` exist.
+Pull request code never runs with Azure credentials. Only a merge to `main`
+followed by an approved environment deployment changes Azure.
 
-## Remaining configuration
+## Prepared by the scripts
 
-1. Verify Copilot coding agent is available and permitted for this repository
-   and that the presenter can assign it to an issue.
-2. Arrange an independent `main` PR reviewer; the author cannot approve their
-   own PR.
-3. Configure the SRE Agent's GitHub MCP connector as described in the
-   [scenario README](../README.md). Token creation and entry belong in the
-   native GitHub and SRE interfaces, not chat or repository files.
-4. Finish the presenter-controlled, post-merge deployment path for this
-   scenario's owned App Service. **This integration is not yet complete.**
-   No separate test environment or pre-merge Azure deployment is needed.
-   Do not use original Retailx credentials or execute untrusted PR code with
-   Azure access.
-5. Verify the merged scenario workflows and complete a live rehearsal before
-   treating the fault, issue handoff, fix deployment or alert as operational.
+`Invoke-CheckoutDeployIdentity.ps1 Configure`, `Grant` and `Check` prepare and
+verify:
 
-The environment approval is separate from the required human PR review.
-Passing a workflow alone does not establish a successful customer checkout.
+- A user-assigned managed identity with a federated credential for
+  `repo:<owner>/<repo>:environment:retailx-copilot-deploy`.
+- A custom role on the scenario web app only, allowing it to read and update
+  app settings.
+- The `retailx-copilot-deploy` environment with the presenter as required
+  reviewer and a `main`-only deployment branch policy.
+- Environment secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
+  `AZURE_SUBSCRIPTION_ID`, and variables `CHECKOUT_RESOURCE_GROUP` and
+  `CHECKOUT_WEBAPP_NAME`.
 
-The read-only `scripts/verify_reviewed_route.py` checks a merged fault or fix
-PR, its exact-head offline check, independent human review and the declared
-route transition. It does not deploy or establish recovery, and is not yet
-integrated with the presenter-controlled deployment path. Its behavior against
-live GitHub PRs remains unverified.
+## Repository settings already applied
+
+Verify these before a demo because administrators can change them:
+
+- Actions default workflow permissions are read-only, with **Allow GitHub
+  Actions to create and approve pull requests** enabled so the fault workflow
+  can open its PR.
+- `main` requires one approving review, including for administrators.
+- Labels `retailx-copilot-fault` and `retailx-copilot-incident` exist.
+- Copilot coding agent (`copilot-swe-agent`) is assignable to issues.
+
+## Presenter actions
+
+1. **Merge the scenario pull request.** Workflows must be on `main` before they
+   can be dispatched or triggered. The author cannot approve their own PR, so
+   ask a second reviewer, or temporarily disable *Do not allow bypassing the
+   above settings* for `main`, merge, and re-enable it.
+2. **Verify the deployment identity.** In **Actions**, run **Retailx GitHub
+   Copilot Routes Deploy** with mode `check` and approve the environment. It
+   confirms OIDC sign-in and that the deployed routes match `main`.
+3. **Connect SRE to GitHub.** Create a fine-grained personal access token for
+   this repository only, with **Issues: read and write** and **Metadata:
+   read-only**. Enter it only in the SRE Agent portal, following the
+   [connector guide](agent-context/github-connector.md). Then run
+   `ConfigureSre`, `VerifySre`, `EnableAlert` and `Ready` from the
+   [README](../README.md#connect-sre-to-github) with the exact exposed tool
+   names.
+4. **During the demo**, approve the deployment environment twice (fault and
+   fix) and, if prompted, **Approve and run workflows** on Copilot's PR.
+
+Fault pull requests are authored by `github-actions` and fix pull requests by
+Copilot, so the presenter can review and approve both.

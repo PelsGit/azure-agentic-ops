@@ -32,26 +32,47 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: requirements-dev.lock
       - run: python -m pip install --require-hashes -r requirements-dev.lock
-      - run: python -m pytest scenarios/retailx-github-copilot/tests/checkout scenarios/retailx-github-copilot/tests/test_copilot_workflows.py scenarios/retailx-github-copilot/tests/test_reviewed_route.py
-      - run: python -m ruff check scenarios/retailx-github-copilot/tests/test_copilot_workflows.py scenarios/retailx-github-copilot/tests/test_reviewed_route.py scenarios/retailx-github-copilot/scripts/verify_reviewed_route.py
-      - name: Parse scenario GitHub integration scripts
+      - run: python -m pytest scenarios/retailx-github-copilot/tests/checkout scenarios/retailx-github-copilot/tests/test_copilot_workflows.py
+      - run: python -m ruff check scenarios/retailx-github-copilot/tests/test_copilot_workflows.py
+      - name: Parse scenario scripts
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($name in @('Sync-CheckoutRoutes.ps1', 'Invoke-CheckoutDemoRepo.ps1',
-              'Invoke-CheckoutDeployIdentity.ps1', 'Invoke-CopilotCloudAgent.ps1')) {
-            $path = (Resolve-Path "./scenarios/retailx-github-copilot/scripts/$name").Path
+          foreach ($path in Get-ChildItem ./scenarios/retailx-github-copilot/scripts -Recurse -Filter *.ps1) {
             $tokens = $null
             $errors = $null
-            $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
-            if ($errors.Count) { throw "Invalid PowerShell syntax in $name." }
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($path.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw "Invalid PowerShell syntax in $($path.Name)." }
           }
-      - name: Validate declared routes, including intentional BE legacy
+      - name: Validate declared routes
         shell: pwsh
         run: ./scenarios/retailx-github-copilot/scripts/Sync-CheckoutRoutes.ps1 Validate
+      - name: Validate the route transition in this pull request
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = 'scenarios/retailx-github-copilot/infra/checkout/price-routes.json'
+          $previous = Join-Path $env:RUNNER_TEMP 'previous-routes.json'
+          git show "$($env:BASE_SHA):$file" | Set-Content -LiteralPath $previous -Encoding utf8NoBOM
+          if ($LASTEXITCODE) { throw 'Cannot read the base revision of price-routes.json.' }
+          $before = Get-Content -LiteralPath $previous -Raw | ConvertFrom-Json
+          $after = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+          if (($before | ConvertTo-Json -Compress) -ceq ($after | ConvertTo-Json -Compress)) {
+            'Routes unchanged.'
+            exit 0
+          }
+          $transition = if ($before.PRICE_ROUTE_BE -ceq 'primary' -and $after.PRICE_ROUTE_BE -ceq 'legacy') { 'Fault' }
+          elseif ($before.PRICE_ROUTE_BE -ceq 'legacy' -and $after.PRICE_ROUTE_BE -ceq 'primary') { 'Fix' }
+          else { throw 'Route changes must be a Belgian fault (primary to legacy) or its fix (legacy to primary).' }
+          ./scenarios/retailx-github-copilot/scripts/Sync-CheckoutRoutes.ps1 ValidateTransition `
+            -Transition $transition -PreviousRoutesPath $previous

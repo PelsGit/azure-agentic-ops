@@ -311,6 +311,8 @@ function Assert-CheckoutSreRoles {
             $roleId = ($definition -split '/')[-1]
             if ($roleId -iin $readers -and ($scope -ieq $groupId -or
                     $scope.StartsWith("$groupId/", [StringComparison]::OrdinalIgnoreCase))) { continue }
+            # Azure SRE Agent may grant this default for alert lifecycle; accept it only at the owned subscription.
+            if ($roleId -ieq '749f88d5-cbae-40b8-bcfc-e573ddc772fa' -and $scope -ieq "/subscriptions/$subscription") { continue }
             throw 'Unexpected SRE role or scope, including a possible repair grant; refuse configuration or verification.'
         }
         foreach ($reader in $readers) {

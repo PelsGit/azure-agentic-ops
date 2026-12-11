@@ -41,13 +41,9 @@ and workspace rather than an exact-ID predicate. Verify the actual incident's
 alert ID and carry out a separately authorized controlled rehearsal before
 claiming a working demo. The SRE agent has no permitted Azure repair action.
 Both SRE principals must retain the required resource-group reader roles.
-Configuration and verification reject subscription-scoped Monitoring
-Contributor, including if the platform creates or restores it; they do not
-remove role assignments. Retain ownership state and have an authorized
-operator reconcile any unexpected assignment. Microsoft documents this role
-as a default for managing alert lifecycle operations; whether alert intake and
-investigation work without it has not been live-verified. Do not claim a
-working alert handoff until a separately authorized rehearsal verifies it.
+The platform's default Monitoring Contributor assignment is accepted only at
+the owned subscription, as in the Orderflow scenario; any other write-capable
+role or scope blocks configuration and verification.
 
 SRE may request native approval for one unassigned issue. The human inspects
 the tool, `method=create`, repository, label and body on the card; chat assent

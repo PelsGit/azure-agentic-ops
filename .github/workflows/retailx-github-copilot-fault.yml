@@ -1,0 +1,60 @@
+name: Retailx GitHub Copilot Fault PR
+
+# Presenter-only. Opens a pull request that routes Belgian price lookups to the slow legacy endpoint.
+# Nothing changes in Azure until a human approves and merges the pull request and then approves the
+# retailx-copilot-deploy environment. The pull request is authored by github-actions[bot] so the
+# presenter can review it under branch protection.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retailx-copilot-fault-pr
+  cancel-in-progress: false
+
+jobs:
+  open-fault-pr:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Open the Belgian route change pull request
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = 'scenarios/retailx-github-copilot/infra/checkout/price-routes.json'
+          $open = gh pr list --repo $env:REPO --state open --search "in:title [retailx-copilot-fault]" --json number | ConvertFrom-Json
+          if ($open.Count) { throw "Fault PR #$($open[0].number) is already open. Merge or close it first." }
+          $main = gh api "repos/$env:REPO/git/ref/heads/main" | ConvertFrom-Json
+          $current = gh api "repos/$env:REPO/contents/$($file)?ref=main" | ConvertFrom-Json
+          $routes = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($current.content)) | ConvertFrom-Json
+          if ($routes.PRICE_ROUTE_BE -cne 'primary' -or $routes.PRICE_ROUTE_NL -cne 'primary') {
+            throw 'Routes on main are not healthy. Recover through the reviewed fix before starting another fault.'
+          }
+          $change = "CHG-$env:RUN_NUMBER"
+          $branch = "retailx-copilot/fault-$env:RUN_ID"
+          $content = [ordered]@{ PRICE_ROUTE_BE = 'legacy'; PRICE_ROUTE_NL = 'primary'; ROUTE_CHANGE_REF = $change } |
+            ConvertTo-Json
+          $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($content + "`n"))
+          gh api -X POST "repos/$env:REPO/git/refs" -f "ref=refs/heads/$branch" -f "sha=$($main.object.sha)" | Out-Null
+          gh api -X PUT "repos/$env:REPO/contents/$file" -f "branch=$branch" -f "sha=$($current.sha)" `
+            -f "message=Route Belgian price lookups to legacy ($change)" -f "content=$encoded" | Out-Null
+          $body = @(
+            "Change $change routes Belgian (BE) price lookups to the legacy pricing endpoint."
+            ''
+            'Presenter-initiated Retailx GitHub Copilot demo fault. Merging it and approving the'
+            '`retailx-copilot-deploy` environment raises Belgian checkout latency. NL is unchanged.'
+          ) -join "`n"
+          gh pr create --repo $env:REPO --base main --head $branch `
+            --title "[retailx-copilot-fault] Route Belgian price lookups to legacy ($change)" --body $body `
+            --label retailx-copilot-fault
