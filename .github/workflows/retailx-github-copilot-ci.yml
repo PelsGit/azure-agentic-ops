@@ -1,0 +1,46 @@
+name: Retailx GitHub Copilot CI
+
+# Offline scenario checks only. This workflow does not deploy or inject faults.
+on:
+  pull_request:
+    paths:
+      - scenarios/retailx-github-copilot/**
+      - .github/workflows/retailx-github-copilot-*.yml
+      - requirements-dev.lock
+      - pyproject.toml
+  push:
+    branches: [main]
+    paths:
+      - scenarios/retailx-github-copilot/**
+      - .github/workflows/retailx-github-copilot-*.yml
+      - requirements-dev.lock
+      - pyproject.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retailx-github-copilot-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: retailx-github-copilot-ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Install hash-locked development dependencies
+        run: python -m pip install --require-hashes -r requirements-dev.lock
+      - name: Scenario tests
+        run: python -m pytest scenarios/retailx-github-copilot/tests
+      - name: Lint scenario application, validator and workflow contracts
+        run: python -m ruff check scenarios/retailx-github-copilot/app scenarios/retailx-github-copilot/tools scenarios/retailx-github-copilot/tests/test_workflows.py
+      - name: Validate route configuration
+        run: python scenarios/retailx-github-copilot/tools/check_routes.py scenarios/retailx-github-copilot/deploy/price-routes.json

@@ -19,7 +19,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "scenarios/retailx/tests/checkout", "scenarios/orderflow/tests", "scenarios/orderflow/gitops/tests"]
+testpaths = ["tests", "scenarios/retailx/tests/checkout", "scenarios/orderflow/tests", "scenarios/orderflow/gitops/tests", "scenarios/retailx-github-copilot/tests"]
 addopts = "-ra"
 pythonpath = ["."]
 

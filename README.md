@@ -9,6 +9,7 @@ tests and presenter material; only proven common utilities are shared.
 | Demo | Best fit | Start here |
 |---|---|---|
 | **Retailx** | Hybrid-cloud retail checkout with Azure Arc, Monitor and SRE Agent | [Deploy and present Retailx](scenarios/retailx/README.md) |
+| **Retailx GitHub Copilot** | Independent checkout latency investigation and reviewed Copilot repair PR (under construction) | [Scenario status](scenarios/retailx-github-copilot/README.md) |
 | **OrderFlow** | Concert merch ordering disrupted by a security-hardening regression. Option 1: approved SRE repair. Option 2: SRE issue, human assigns Copilot, tested fix PR and human release | [OrderFlow A-Z deployment and demo](scenarios/orderflow/README.md) |
 
 Retailx includes independent checkout latency and shared price-service incidents,

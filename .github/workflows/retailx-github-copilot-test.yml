@@ -1,0 +1,117 @@
+name: Retailx GitHub Copilot test gate
+
+# This unprivileged gate is NOT an isolated deployment or proof of a live test.
+# A future workflow_run consumer must run trusted main code, re-verify the
+# current single eligible PR and exact head, and fetch only the candidate data.
+# It must not execute PR code with credentials. Human review and merge remain.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
+    paths:
+      - scenarios/retailx-github-copilot/deploy/**
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: retailx-github-copilot-test-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: retailx-github-copilot-test-gate
+    if: >-
+      (github.event.pull_request.user.login == 'Copilot' &&
+       github.event.pull_request.user.type == 'Bot') ||
+      contains(github.event.pull_request.labels.*.name, 'retailx-copilot-test-deploy')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Verify the current PR and fetch only candidate data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          repo = os.environ["REPOSITORY"]
+          number = os.environ["PR_NUMBER"]
+          base = os.environ["BASE_SHA"]
+          head = os.environ["HEAD_SHA"]
+          route = "scenarios/retailx-github-copilot/deploy/price-routes.json"
+          if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+              raise SystemExit("Invalid repository.")
+          if not re.fullmatch(r"[1-9][0-9]*", number):
+              raise SystemExit("Invalid PR number.")
+          if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head)):
+              raise SystemExit("Invalid commit SHA.")
+
+          def api(path, *args):
+              return subprocess.check_output(["gh", "api", *args, f"repos/{repo}/{path}"])
+
+          # Paginate the associated-PR endpoint, then independently read the
+          # selected PR for its current state, authorization, base and head.
+          pages = json.loads(api(f"commits/{head}/pulls", "--paginate", "--slurp"))
+          if not isinstance(pages, list) or not all(isinstance(p, list) for p in pages):
+              raise SystemExit("Unexpected associated PR response.")
+          eligible = [
+              pr for page in pages for pr in page
+              if pr.get("state") == "open"
+              and (pr.get("head", {}).get("repo") or {}).get("full_name") == repo
+              and pr.get("head", {}).get("sha") == head
+              and (pr.get("base", {}).get("repo") or {}).get("full_name") == repo
+              and pr.get("base", {}).get("ref") == "main"
+          ]
+          if len(eligible) != 1 or str(eligible[0].get("number")) != number:
+              raise SystemExit("Expected exactly one matching open same-repository PR to main.")
+          pr = json.loads(api(f"pulls/{number}"))
+          user = pr.get("user") or {}
+          copilot = user.get("login") == "Copilot" and user.get("type") == "Bot"
+          labelled = any(label.get("name") == "retailx-copilot-test-deploy"
+                         for label in pr.get("labels", []))
+          if not (
+              pr.get("state") == "open"
+              and (pr.get("head", {}).get("repo") or {}).get("full_name") == repo
+              and pr.get("head", {}).get("sha") == head
+              and (pr.get("base", {}).get("repo") or {}).get("full_name") == repo
+              and pr.get("base", {}).get("ref") == "main"
+              and pr.get("base", {}).get("sha") == base
+              and (copilot or labelled)
+          ):
+              raise SystemExit("PR is stale or not authorized for this test gate.")
+          comparison = json.loads(api(f"compare/{base}...{head}"))
+          files = comparison.get("files")
+          # Compare returns at most 300 files, even when commit results paginate.
+          if not isinstance(files, list) or len(files) >= 300:
+              raise SystemExit("Missing or potentially truncated compare result.")
+          if (len(files) != 1 or files[0].get("status") != "modified"
+                  or files[0].get("filename") != route
+                  or "previous_filename" in files[0]):
+              raise SystemExit("PR must modify only the declared price routes file.")
+          candidate = api(f"contents/{route}?ref={head}",
+                          "-H", "Accept: application/vnd.github.raw")
+          if len(candidate) > 16384:
+              raise SystemExit("Candidate route file is too large.")
+          Path(os.environ["RUNNER_TEMP"], "retailx-candidate-routes.json").write_bytes(candidate)
+          print(f"Eligible PR #{number}; exact head {head}.")
+          PY
+      - name: Check out trusted base validator
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Validate healthy candidate with base validator
+        run: python scenarios/retailx-github-copilot/tools/check_routes.py "$RUNNER_TEMP/retailx-candidate-routes.json" --healthy
