@@ -36,3 +36,9 @@ demo because repository administrators can change them:
 
 The environment approval is separate from the required human PR review.
 Passing a workflow alone does not establish a successful customer checkout.
+
+The read-only `scripts/verify_reviewed_route.py` checks a merged fault or fix
+PR, its exact-head offline check, independent human review and the declared
+route transition. It does not deploy or establish recovery, and is not yet
+integrated with the presenter-controlled deployment path. Its behavior against
+live GitHub PRs remains unverified.

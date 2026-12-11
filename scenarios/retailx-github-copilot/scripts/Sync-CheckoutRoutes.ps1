@@ -6,13 +6,14 @@ Validate or apply only this scenario's declared App Service route settings.
 Environment variables must come from an independently verified lifecycle receipt.
 Names and tags are additional checks, not proof of ownership. Never use the
 original Retailx identity or resources. An uncertain update must be reconciled,
-not replayed. Validate is offline. Apply is disabled until a target-wide lease
-and durable attempt journal protect the shared demo. VerifyProvenance is disabled:
+not replayed. Validate and ValidateTransition are offline. Apply is disabled until
+the presenter-controlled write and durable attempt journal are implemented.
+VerifyProvenance is disabled:
 an Actions-created check and caller-supplied run URL do not authenticate the writer.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [Parameter(Mandatory, Position = 0)][ValidateSet('Validate', 'Check', 'Apply', 'VerifyProvenance')][string]$Action,
+    [Parameter(Mandatory, Position = 0)][ValidateSet('Validate', 'ValidateTransition', 'Check', 'Apply', 'VerifyProvenance')][string]$Action,
     [guid]$SubscriptionId,
     [guid]$TenantId,
     [guid]$ClientId,
@@ -26,6 +27,8 @@ param(
     [string]$CommitSha,
     [ValidateRange(1, 1440)][int]$MaxAgeMinutes = 120,
     [switch]$Healthy,
+    [ValidateSet('Fault', 'Fix')][string]$Transition,
+    [string]$PreviousRoutesPath,
     [string]$RoutesPath = (Join-Path $PSScriptRoot '../infra/checkout/price-routes.json')
 )
 Set-StrictMode -Version Latest
@@ -33,7 +36,7 @@ $ErrorActionPreference = 'Stop'
 $keys = @('PRICE_ROUTE_BE', 'PRICE_ROUTE_NL', 'ROUTE_CHANGE_REF')
 
 function ConvertFrom-DeclaredRoute {
-    param([Parameter(Mandatory)][string]$Content)
+    param([Parameter(Mandatory)][string]$Content, [switch]$RequireHealthy)
     if ([Text.Encoding]::UTF8.GetByteCount($Content) -gt 16384) { throw 'Route file exceeds size limit.' }
     $doc = [System.Text.Json.JsonDocument]::Parse($Content)
     try {
@@ -53,15 +56,34 @@ function ConvertFrom-DeclaredRoute {
             $routes.ROUTE_CHANGE_REF -cnotmatch '^[A-Za-z0-9._-]{1,64}$') {
             throw 'Invalid checkout route configuration.'
         }
-        if ($Healthy -and $routes.PRICE_ROUTE_BE -cne 'primary') {
+        if ($RequireHealthy -and $routes.PRICE_ROUTE_BE -cne 'primary') {
             throw 'Fix candidate must restore both routes to primary.'
         }
         return $routes
     } finally { $doc.Dispose() }
 }
 
-$declared = ConvertFrom-DeclaredRoute -Content ([IO.File]::ReadAllText($RoutesPath))
+$declared = ConvertFrom-DeclaredRoute -Content ([IO.File]::ReadAllText($RoutesPath)) -RequireHealthy:$Healthy
 if ($Action -eq 'Validate') { Write-Output 'Route configuration is valid.'; return }
+if ($Action -eq 'ValidateTransition') {
+    if (-not $Transition -or -not $PreviousRoutesPath) {
+        throw 'ValidateTransition requires -Transition and -PreviousRoutesPath.'
+    }
+    $previous = ConvertFrom-DeclaredRoute -Content ([IO.File]::ReadAllText($PreviousRoutesPath))
+    if ($Transition -ceq 'Fault') {
+        if ($previous.PRICE_ROUTE_BE -cne 'primary' -or $declared.PRICE_ROUTE_BE -cne 'legacy' -or
+            $declared.ROUTE_CHANGE_REF -ceq 'baseline' -or
+            $declared.ROUTE_CHANGE_REF -ceq $previous.ROUTE_CHANGE_REF) {
+            throw 'Fault must change Belgium from primary to legacy with a new non-baseline reference.'
+        }
+    } elseif ($previous.PRICE_ROUTE_BE -cne 'legacy' -or $declared.PRICE_ROUTE_BE -cne 'primary' -or
+        $previous.ROUTE_CHANGE_REF -ceq 'baseline' -or
+        $declared.ROUTE_CHANGE_REF -cne $previous.ROUTE_CHANGE_REF) {
+        throw 'Fix must restore the same declared Belgian fault to primary.'
+    }
+    Write-Output "$Transition transition is valid."
+    return
+}
 if ($Action -ceq 'Apply') {
     throw 'Shared demo route writes are blocked until a cross-runner lease and durable attempt journal exist.'
 }

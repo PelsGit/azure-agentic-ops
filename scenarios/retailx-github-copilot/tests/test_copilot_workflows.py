@@ -74,6 +74,8 @@ def test_workflow_boundaries_and_routes():
 def test_shared_demo_mutations_are_blocked_before_azure_authentication():
     for name in ("test-deploy", "release"):
         source = workflow(name)
+        job = "begin" if name == "test-deploy" else "release"
+        assert re.search(rf"(?m)^  {job}:\n(?:    #.*\n)*    if: \$\{{\{{ false \}}\}}$", source)
         guard = source.index("Block demo mutation until shared lease and journal exist")
         login = source.index("azure/login@")
         assert guard < login and "exit 1" in source[guard:login]
@@ -245,6 +247,42 @@ def test_offline_route_validation(tmp_path, body, healthy, valid):
     if healthy:
         cmd.append("-Healthy")
     result = subprocess.run(cmd, capture_output=True, check=False, timeout=30)
+    assert (result.returncode == 0) is valid
+
+
+@pytest.mark.parametrize(
+    ("transition", "before_be", "before_ref", "after_be", "after_nl", "after_ref", "valid"),
+    [
+        ("Fault", "primary", "baseline", "legacy", "primary", "CHG-new", True),
+        ("Fault", "primary", "CHG-old", "legacy", "primary", "CHG-new", True),
+        ("Fault", "primary", "CHG-old", "legacy", "primary", "CHG-old", False),
+        ("Fault", "primary", "CHG-old", "legacy", "primary", "baseline", False),
+        ("Fault", "legacy", "CHG-old", "legacy", "primary", "CHG-new", False),
+        ("Fix", "legacy", "CHG-old", "primary", "primary", "CHG-old", True),
+        ("Fix", "legacy", "CHG-old", "primary", "primary", "CHG-other", False),
+        ("Fix", "legacy", "baseline", "primary", "primary", "baseline", False),
+        ("Fix", "primary", "CHG-old", "primary", "primary", "CHG-old", False),
+        ("Fix", "legacy", "CHG-old", "primary", "legacy", "CHG-old", False),
+    ],
+)
+def test_offline_route_transition(
+    tmp_path, transition, before_be, before_ref, after_be, after_nl, after_ref, valid,
+):
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("PowerShell unavailable")
+    previous, candidate = tmp_path / "previous.json", tmp_path / "candidate.json"
+    previous.write_text(json.dumps({
+        "PRICE_ROUTE_BE": before_be, "PRICE_ROUTE_NL": "primary", "ROUTE_CHANGE_REF": before_ref,
+    }), encoding="utf-8")
+    candidate.write_text(json.dumps({
+        "PRICE_ROUTE_BE": after_be, "PRICE_ROUTE_NL": after_nl, "ROUTE_CHANGE_REF": after_ref,
+    }), encoding="utf-8")
+    result = subprocess.run(
+        [pwsh, "-NoProfile", "-File", str(SYNC), "ValidateTransition", "-Transition", transition,
+         "-PreviousRoutesPath", str(previous), "-RoutesPath", str(candidate)],
+        capture_output=True, check=False, timeout=30,
+    )
     assert (result.returncode == 0) is valid
 
 

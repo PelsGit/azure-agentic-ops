@@ -38,8 +38,8 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.lock
       - run: python -m pip install --require-hashes -r requirements-dev.lock
-      - run: python -m pytest scenarios/retailx-github-copilot/tests/checkout scenarios/retailx-github-copilot/tests/test_copilot_workflows.py
-      - run: python -m ruff check scenarios/retailx-github-copilot/tests/test_copilot_workflows.py
+      - run: python -m pytest scenarios/retailx-github-copilot/tests/checkout scenarios/retailx-github-copilot/tests/test_copilot_workflows.py scenarios/retailx-github-copilot/tests/test_reviewed_route.py
+      - run: python -m ruff check scenarios/retailx-github-copilot/tests/test_copilot_workflows.py scenarios/retailx-github-copilot/tests/test_reviewed_route.py scenarios/retailx-github-copilot/scripts/verify_reviewed_route.py
       - name: Parse scenario GitHub integration scripts
         shell: pwsh
         run: |

@@ -10,9 +10,8 @@ permissions:
 
 jobs:
   begin:
-    if: >-
-      github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+    # Retired for the single-environment flow. No check or approval is requested.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
