@@ -1,0 +1,60 @@
+name: Retailx GitHub Copilot Routes Deploy
+
+# Applies scenarios/retailx-github-copilot/infra/checkout/price-routes.json to the scenario checkout
+# web app after a human-reviewed merge to main. It waits for a human reviewer on the
+# retailx-copilot-deploy environment and signs in with an identity that can change configuration on
+# one web app only. Invoke-CheckoutDeployIdentity.ps1 creates the identity, environment and variables.
+on:
+  push:
+    branches: [main]
+    paths:
+      - scenarios/retailx-github-copilot/infra/checkout/price-routes.json
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check reports drift only; apply sets drifted route keys
+        type: choice
+        options: [check, apply]
+        default: check
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retailx-copilot-routes-deploy
+  cancel-in-progress: false
+
+jobs:
+  apply-routes:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: retailx-copilot-deploy
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Entra workload federation
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Apply declared price routes
+        shell: pwsh
+        env:
+          SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          RESOURCE_GROUP: ${{ vars.CHECKOUT_RESOURCE_GROUP }}
+          WEBAPP_NAME: ${{ vars.CHECKOUT_WEBAPP_NAME }}
+          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'apply' }}
+        run: |
+          if (-not $env:RESOURCE_GROUP -or -not $env:WEBAPP_NAME) {
+            throw 'Run scenarios/retailx-github-copilot/scripts/Invoke-CheckoutDeployIdentity.ps1 Grant to set the environment variables.'
+          }
+          $action = if ($env:MODE -ceq 'apply') { 'Apply' } else { 'Check' }
+          ./scenarios/retailx-github-copilot/scripts/Sync-CheckoutRoutes.ps1 $action -SubscriptionId $env:SUBSCRIPTION_ID `
+            -ResourceGroup $env:RESOURCE_GROUP -WebAppName $env:WEBAPP_NAME -Confirm:$false

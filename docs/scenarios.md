@@ -8,6 +8,8 @@ name in its README. **Retailx** uses `scenarios/retailx/` and is aimed primarily
 at hybrid-cloud conversations where Azure Arc manages the simulated datacenter.
 Its `latency` and `service` incidents are choices within Retailx, not separate
 top-level demos. Its optional Foundry assistant and code loop belong to Retailx.
+The separately owned `retailx-github-copilot` demo is a distinct scenario:
+it must not require the Retailx deployment, state or runtime implementation.
 
 ```text
 scenarios/

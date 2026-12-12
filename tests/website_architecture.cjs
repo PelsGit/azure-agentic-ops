@@ -63,7 +63,8 @@ function environment() {
 function run(file, env) { vm.runInContext(readFileSync(path.join(root, file), "utf8"), env.context); }
 const scripts = [
   ["scenarios/orderflow/app/static", "dependency", "api"],
-  ["scenarios/retailx/app/checkout/frontend/static", "BE", "prices"]
+  ["scenarios/retailx/app/checkout/frontend/static", "BE", "prices"],
+  ["scenarios/retailx-github-copilot/app/checkout/frontend/static", "BE", "prices"]
 ];
 async function architectureTests() {
   for (const [directory, key, backend] of scripts) {
@@ -111,11 +112,21 @@ async function architectureTests() {
         assert.equal(be.classes.has("story-focus"), true);
         assert.equal(nl.classes.has("story-focus"), false);
         assert.match(evidence(), /Stale evidence/);
-        env.get("walkthrough-service").events.click();
-        env.get("walkthrough-steps").children[3].events.click();
-        assert.match(env.get("walkthrough-description").textContent, /Belgian and Dutch/);
-        assert.equal(be.classes.has("story-focus"), true);
-        assert.equal(nl.classes.has("story-focus"), true);
+        if (directory.includes("retailx-github-copilot")) {
+          const github = svg.children.find((item) => item.attributes["data-item"] === "github");
+          env.get("walkthrough-steps").children[6].events.click();
+          assert.match(env.get("walkthrough-description").textContent, /manually assigns GitHub Copilot/);
+          assert.equal(github.classes.has("story-focus"), true);
+          env.get("walkthrough-steps").children[7].events.click();
+          assert.match(env.get("walkthrough-description").textContent, /human review|person reviews/);
+          assert.equal(env.get("walkthrough-service").events.click, undefined);
+        } else {
+          env.get("walkthrough-service").events.click();
+          env.get("walkthrough-steps").children[3].events.click();
+          assert.match(env.get("walkthrough-description").textContent, /Belgian and Dutch/);
+          assert.equal(be.classes.has("story-focus"), true);
+          assert.equal(nl.classes.has("story-focus"), true);
+        }
         env.get("walkthrough-live").events.click();
         assert.equal(env.get("walkthrough-story").hidden, true);
         assert.equal(env.get("architecture-dialog").classes.has("walkthrough-active"), false);

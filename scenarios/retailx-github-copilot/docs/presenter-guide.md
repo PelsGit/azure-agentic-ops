@@ -1,0 +1,135 @@
+# Presenter guide
+
+This guide walks through the Retailx GitHub Copilot incident loop from start
+to finish in one Azure environment. Every route change reaches Azure only
+through a human-reviewed pull request and an approved deployment.
+
+## What the audience sees
+
+Retailx is a synthetic self-checkout application. Its Azure web till calls
+price services on an Azure VM representing an on-premises datacenter. Azure
+Arc connects the VM; Application Insights and Azure Monitor observe the
+checkout path. A POS simulator on the VM keeps Belgian and Dutch checkouts
+flowing. Purchases, stores and payments are simulated.
+
+| Step | Who | GitHub or Azure surface |
+| --- | --- | --- |
+| Inject fault | Presenter | **Retailx GitHub Copilot Fault PR** workflow opens a PR |
+| Merge fault | Presenter | PR review, then `retailx-copilot-deploy` approval |
+| Detect | Azure Monitor | Belgian latency alert |
+| Investigate | SRE Agent | Read-only queries, native approval card, unassigned issue |
+| Hand off | Presenter | Assigns Copilot to the issue |
+| Fix | Copilot | Pull request restoring the Belgian route |
+| Review and release | Presenter | PR review, merge, deploy approval |
+| Verify | Presenter | `Ready` reports fresh healthy evidence |
+
+## Before the session
+
+1. Complete the [scenario README](../README.md) and the
+   [GitHub setup checklist](github-setup.md).
+2. Set the variables used below in a PowerShell 7 session at the repository
+   root:
+
+   ```powershell
+   $sub = '<subscription-id>'
+   $environment = '<environment-name>'
+   $demo = '.\scenarios\retailx-github-copilot\scripts\Invoke-CheckoutDemo.ps1'
+   ```
+
+3. Run `& $demo Ready -SubscriptionId $sub -EnvironmentName $environment`. It
+   must report `ready=True`: fresh Belgian and Dutch checkouts, p95 below
+   500 ms, both routes `primary`, SRE configured and the alert enabled.
+4. Confirm `main` declares both routes `primary` in
+   `scenarios/retailx-github-copilot/infra/checkout/price-routes.json`, and
+   that no PR titled `[retailx-copilot-fault]` and no open
+   `retailx-copilot-incident` issue remain from a previous run.
+5. Open these tabs:
+   - The till web app (`checkoutUrl` in the `Ready` output).
+   - Application Insights for the scenario, to show request duration by country.
+   - The SRE Agent portal for the scenario's agent.
+   - The repository's **Actions**, **Pull requests** and **Issues** pages.
+
+## 1. Show a normal day (2 minutes)
+
+Open the till and complete a Belgian and a Dutch checkout. Both return quickly.
+Use the architecture view in the till to explain the price route per country
+and that routes are declared in Git, not changed in the portal.
+
+## 2. Introduce the change through GitHub (3 minutes)
+
+1. In **Actions**, run **Retailx GitHub Copilot Fault PR** on `main`.
+2. It opens `[retailx-copilot-fault] Route Belgian price lookups to legacy
+   (CHG-n)`, labelled `retailx-copilot-fault`. Show the one-line diff:
+   `PRICE_ROUTE_BE` changes to `legacy` and `ROUTE_CHANGE_REF` records the
+   change.
+3. Explain that this is a realistic, reviewed configuration change. Approve
+   and merge it.
+4. **Retailx GitHub Copilot Routes Deploy** starts and waits for the
+   `retailx-copilot-deploy` environment. Review and approve the deployment.
+   The job applies the routes to the web app with OIDC; no secret is stored.
+
+## 3. Show the impact (3 to 5 minutes)
+
+Belgian checkouts now take about two seconds but still succeed; Dutch checkouts
+stay fast. Show this in the till and in Application Insights. The latency alert
+fires after a few minutes of sustained slow Belgian checkouts.
+
+## 4. SRE investigates and opens an issue (5 to 10 minutes)
+
+1. In the SRE Agent portal, open the incident thread created by the alert.
+2. Show the read-only evidence: Belgian versus Dutch p95, the `legacy` route
+   setting and `ROUTE_CHANGE_REF`.
+3. SRE requests one `issue_write` with `method=create`. Inspect the native
+   approval card: owner and repository, title, a body with the marker line, the
+   `retailx-copilot-incident` label and **no assignees**. Approve only that
+   card; never use an allow-for-thread approval.
+4. Open the new issue in GitHub. It is unassigned.
+
+## 5. Hand off to GitHub Copilot (1 minute)
+
+Review the issue as the on-call engineer would. Then use **Assignees** on the
+issue to assign **Copilot**. This human decision starts the coding agent; SRE
+cannot assign Copilot itself.
+
+## 6. Review Copilot's pull request (5 to 15 minutes)
+
+1. Copilot reacts to the issue and opens a draft pull request. Show the agent
+   session log if time allows.
+2. The expected diff changes only `PRICE_ROUTE_BE` back to `primary` in
+   `price-routes.json`, keeping `PRICE_ROUTE_NL` and the same
+   `ROUTE_CHANGE_REF`.
+3. If GitHub asks to **Approve and run workflows**, approve it so
+   **Retailx GitHub Copilot CI** validates the Fix transition against `main`.
+4. When CI passes and Copilot marks the PR ready, review the diff and merge
+   it. `main` enforces no approval count, so the presenter's review is the
+   human gate; Copilot cannot merge its own PR.
+
+## 7. Release and verify recovery (5 to 10 minutes)
+
+1. Approve the waiting **Retailx GitHub Copilot Routes Deploy** run.
+2. Show new Belgian checkouts returning quickly in the till.
+3. Run `Ready`. After at least five fresh Belgian and Dutch checkouts in the
+   last five minutes, it reports `ready=True`. The alert resolves on its own.
+4. Close the issue if Copilot's PR did not close it, and summarise the loop:
+   one change, detected by Azure Monitor, diagnosed by SRE, fixed by Copilot,
+   released by people.
+
+## Reset and stop
+
+- The environment is ready for the next run once `Ready` reports `ready=True`
+  and `main` declares both routes `primary`.
+- If a run is abandoned while Belgium is `legacy`, open a pull request that
+  restores `primary` on `main`, merge it and approve the deploy. Do not change
+  the web app settings in the portal; the next deploy would overwrite them.
+- To stop costs, follow the teardown in the [README](../README.md#teardown).
+
+## Troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| Fault workflow refuses to run | Close the old fault PR, or restore `primary` on `main` |
+| Deploy waits | Approve the `retailx-copilot-deploy` environment |
+| No alert | Check `Ready`; the alert must be enabled and traffic flowing |
+| SRE tool call fails | Check the connector token and the exact tool names in `ConfigureSre` |
+| Copilot not assignable | See the [GitHub setup checklist](github-setup.md) |
+| CI did not run on Copilot's PR | Approve and run workflows on the PR |
