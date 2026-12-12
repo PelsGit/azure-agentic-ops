@@ -1,0 +1,30 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: #121c29; color: #f7f3e8; font: 16px/1.45 system-ui, sans-serif; }
+main, header { max-width: 1530px; margin: auto; padding: 0 clamp(14px, 3vw, 44px); }
+header, article > div, .controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+header { min-height: 48px; border-bottom: 1px solid #354151; }
+header b { font-size: 24px; font-style: italic; letter-spacing: -1px; }
+header span, a { color: #ffac8c; }
+nav { font-size: 14px; }
+h1 { margin: 18px 0 4px; font: 400 clamp(36px, 4.4vw, 70px)/1 Georgia, serif; letter-spacing: -.04em; }
+p { margin: 0; color: #c3d0dc; }
+.controls { justify-content: flex-start; flex-wrap: wrap; margin: 16px 0 6px; gap: 8px; }
+.controls strong { margin-right: 6px; }
+button { background: #273747; border: 1px solid #778894; color: #fff4df; border-radius: 6px; padding: 9px 14px; font: 650 14px system-ui; cursor: pointer; }
+#fault, #start { background: #ffac8c; color: #271a18; }
+button:disabled { opacity: .6; cursor: default; }
+:focus-visible { outline: 3px solid #fbcd78; outline-offset: 3px; }
+#story, footer { font-size: 13px; color: #c8d4df; }
+section { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
+article { background: #213142; border: 1px solid #475867; border-radius: 8px; overflow: hidden; }
+article > div { padding: 10px 16px; }
+h2 { color: #fff4d9; font-size: clamp(20px, 2.1vw, 30px); margin: 0; }
+small { color: #c8d2dc; }
+.status { border: 1px solid #689a90; border-radius: 20px; padding: 4px 9px; color: #c1f3dd; background: #213e3b; font-size: 13px; }
+.status.slow { color: #ffceba; background: #683a32; border-color: #bb715d; }
+.map { width: 100%; height: auto; display: block; border-block: 1px solid #495a69; background: radial-gradient(ellipse at 53% 42%, #485b6e, #293b4e 73%); }
+.metrics { display: grid; grid-template-columns: repeat(2, 1fr); }
+.metrics strong { color: #fff3d8; font-size: 27px; font-variant-numeric: tabular-nums; }
+.metrics small { display: block; }
+footer { margin-bottom: 20px; }
+@media (max-width: 760px) { section { grid-template-columns: 1fr; } }

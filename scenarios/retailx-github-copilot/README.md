@@ -36,6 +36,11 @@ flowchart LR
 Setup ends healthy; only the presenter injects the fault, and only through a
 pull request.
 
+Open **Store floor** from the basket till for an isometric comparison of
+Utrecht and Antwerp. `/floor` is a no-traffic rehearsal; `/floor?mode=live`
+uses the existing checkout service only after the presenter selects **Start live run**.
+See the [presenter guide](docs/presenter-guide.md#miniature-markets) for limits and recovery.
+
 ## Prepare the estate
 
 Requirements are PowerShell 7.2 or newer, Azure CLI with Bicep, Python 3,

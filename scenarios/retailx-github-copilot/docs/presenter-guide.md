@@ -51,6 +51,27 @@ flowing. Purchases, stores and payments are simulated.
 
 ## 1. Show a normal day (2 minutes)
 
+### Miniature markets
+
+Open **Store floor** on the till. In rehearsal, slow Belgium and restore it
+without sending any checkouts. For the actual incident, use **Open live view**
+in one presenter tab and select **Start live run**. Utrecht (`NL-401`) and
+Antwerp South (`BE-102`) each have three kiosks and room for twelve waiting
+shoppers. Healthy stores should keep up; aim to see three shoppers waiting in
+Antwerp within 30 seconds of slow checkouts while Utrecht has at most one.
+This is a rehearsal target, not a live-verified guarantee.
+
+**Last checkout** measures a real successful web checkout in live mode.
+Shopper motion and additional dwell (three times the observed duration,
+capped at 18 seconds) make its impact visible; these are not queue telemetry.
+No live control can change the route. Pause or hide the tab to stop new
+requests; outstanding requests settle. End the run to stop permanently.
+Each run stops sending after 120 seconds or 120 requests. Reload the live
+view to arm a new run when returning from the investigation. Do not reload
+while showing a backlog drain. A timeout blocks that store without replay;
+investigate the service before starting another run. Use `Ready`, not the
+animation, to prove recovery.
+
 Open the till and complete a Belgian and a Dutch checkout. Both return quickly.
 Use the architecture view in the till to explain the price route per country
 and that routes are declared in Git, not changed in the portal.

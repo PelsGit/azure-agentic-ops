@@ -30,6 +30,9 @@ STATIC = Path(__file__).resolve().parent / "static"
 PAGES = {"/": ("index.html", "text/html"), "/till.css": ("till.css", "text/css"),
          "/till.js": ("till.js", "text/javascript")}
 PAGES.update({f"/{name}": (name, media) for name, media in (
+    ("floor.css", "text/css"),
+    ("floor-scene.js", "text/javascript"),
+    ("floor.js", "text/javascript"),
     ("architecture.js", "text/javascript"),
     ("architecture-data.js", "text/javascript"),
     ("architecture.css", "text/css"),
@@ -38,6 +41,7 @@ PAGES.update({f"/{name}": (name, media) for name, media in (
     ("azure-monitor.svg", "image/svg+xml"),
     ("azure-arc.svg", "image/svg+xml"),
 )})
+PAGES["/floor"] = ("floor.html", "text/html")
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; script-src 'self' https://js.monitor.azure.com; style-src 'self'; "
@@ -148,13 +152,17 @@ def browser_config() -> dict:
 
 
 @app.get("/architecture.js", include_in_schema=False)
+@app.get("/floor", include_in_schema=False)
+@app.get("/floor.css", include_in_schema=False)
+@app.get("/floor.js", include_in_schema=False)
+@app.get("/floor-scene.js", include_in_schema=False)
 @app.get("/architecture-data.js", include_in_schema=False)
 @app.get("/architecture.css", include_in_schema=False)
 @app.get("/azure-app-service.svg", include_in_schema=False)
 @app.get("/azure-vm.svg", include_in_schema=False)
 @app.get("/azure-monitor.svg", include_in_schema=False)
 @app.get("/azure-arc.svg", include_in_schema=False)
-def architecture_asset(request: Request) -> FileResponse:
+def frontend_asset(request: Request) -> FileResponse:
     return page(request.url.path)
 
 

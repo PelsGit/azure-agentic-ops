@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Retailx | The checkout floor</title>
+  <link rel="stylesheet" href="/floor.css">
+  <script defer src="/floor-scene.js"></script>
+  <script defer src="/floor.js"></script>
+</head>
+<body>
+  <header><b>retail<span>x</span></b><nav><a href="/">Basket till</a> &middot; <a id="switch" href="/floor?mode=live">Open live view</a></nav></header>
+  <main>
+    <h1>The checkout floor.</h1>
+    <p>Two neighbourhood markets, one morning rush.</p>
+    <div class="controls">
+      <strong id="mode">Rehearsal</strong>
+      <button id="fault" hidden>Slow Belgian checkouts</button>
+      <button id="start" hidden>Start live run</button>
+      <button id="pause" hidden>Pause</button>
+      <button id="reset" hidden>Reset</button>
+      <button id="end" hidden>End run</button>
+    </div>
+    <p id="story" role="status"></p>
+    <section id="stores" aria-label="Store comparison"></section>
+    <footer id="legend"></footer>
+    <noscript>Enable JavaScript to see the animated store floor.</noscript>
+  </main>
+</body>
+</html>
