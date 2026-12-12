@@ -100,8 +100,9 @@ cannot assign Copilot itself.
    `ROUTE_CHANGE_REF`.
 3. If GitHub asks to **Approve and run workflows**, approve it so
    **Retailx GitHub Copilot CI** validates the Fix transition against `main`.
-4. When CI passes and Copilot marks the PR ready, review and approve it, then
-   merge. A human review is required; Copilot cannot merge its own PR.
+4. When CI passes and Copilot marks the PR ready, review the diff and merge
+   it. `main` enforces no approval count, so the presenter's review is the
+   human gate; Copilot cannot merge its own PR.
 
 ## 7. Release and verify recovery (5 to 10 minutes)
 

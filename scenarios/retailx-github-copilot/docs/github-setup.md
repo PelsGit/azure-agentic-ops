@@ -37,16 +37,15 @@ Verify these before a demo because administrators can change them:
 - Actions default workflow permissions are read-only, with **Allow GitHub
   Actions to create and approve pull requests** enabled so the fault workflow
   can open its PR.
-- `main` requires one approving review, including for administrators.
+- `main` does not require an approving review. This is a single-maintainer
+  demo repository, so the presenter reviews PRs and merges them directly.
 - Labels `retailx-copilot-fault` and `retailx-copilot-incident` exist.
 - Copilot coding agent (`copilot-swe-agent`) is assignable to issues.
 
 ## Presenter actions
 
 1. **Merge the scenario pull request.** Workflows must be on `main` before they
-   can be dispatched or triggered. The author cannot approve their own PR, so
-   ask a second reviewer, or temporarily disable *Do not allow bypassing the
-   above settings* for `main`, merge, and re-enable it.
+   can be dispatched or triggered. Review it and merge once CI passes.
 2. **Verify the deployment identity.** In **Actions**, run **Retailx GitHub
    Copilot Routes Deploy** with mode `check` and approve the environment. It
    confirms OIDC sign-in and that the deployed routes match `main`.
