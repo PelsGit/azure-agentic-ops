@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -53,6 +54,56 @@ def test_ci_validates_route_transitions():
     text = load("ci")
     assert "  pull_request:\n" in text
     assert "ValidateTransition" in text and "BASE_SHA" in text
+
+
+@pytest.mark.skipif(PWSH is None or shutil.which("git") is None, reason="pwsh and git are required")
+@pytest.mark.parametrize(
+    ("before", "after", "invalid_base", "valid"),
+    [
+        (None, ("primary", "baseline"), False, True),
+        (None, ("legacy", "CHG-1"), False, False),
+        (None, ("primary", "CHG-1"), False, False),
+        (None, ("primary", "baseline"), True, False),
+        (("primary", "baseline"), ("legacy", "CHG-1"), False, True),
+        (("primary", "baseline"), ("legacy", "baseline"), False, False),
+        (("legacy", "CHG-1"), ("primary", "CHG-1"), False, True),
+        (("legacy", "CHG-1"), ("primary", "baseline"), False, False),
+    ],
+)
+def test_ci_transition_step(tmp_path, before, after, invalid_base, valid):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    route_path = tmp_path / ROUTES
+    route_path.parent.mkdir(parents=True)
+    if before is not None:
+        routes(route_path, *before)
+    else:
+        (tmp_path / "initial.txt").write_text("initial")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+         "commit", "-qm", "base"], cwd=tmp_path, check=True,
+    )
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path, text=True).strip()
+    routes(route_path, *after)
+    sync_path = tmp_path / SYNC.relative_to(ROOT)
+    sync_path.parent.mkdir(parents=True)
+    shutil.copyfile(SYNC, sync_path)
+    step = load("ci").split(
+        "      - name: Validate the route transition in this pull request\n", 1
+    )[1]
+    script = step.split("        run: |\n", 1)[1]
+    script_path = tmp_path / "step.ps1"
+    script_path.write_text("\n".join(line[10:] for line in script.splitlines()) + "\n")
+    env = os.environ | {
+        "BASE_SHA": "invalid-base" if invalid_base else base,
+        "RUNNER_TEMP": str(tmp_path),
+    }
+    result = subprocess.run(
+        [PWSH, "-NoProfile", "-File", str(script_path)],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert (result.returncode == 0) is valid, result.stdout + result.stderr
+
 
 def test_baseline_routes_are_healthy():
     routes = json.loads((ROOT / ROUTES).read_text(encoding="utf-8"))

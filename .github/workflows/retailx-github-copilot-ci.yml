@@ -63,6 +63,19 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $file = 'scenarios/retailx-github-copilot/infra/checkout/price-routes.json'
           $previous = Join-Path $env:RUNNER_TEMP 'previous-routes.json'
+          git cat-file -e "$($env:BASE_SHA)^{commit}"
+          if ($LASTEXITCODE) { throw 'Cannot read the pull request base commit.' }
+          $baseFile = git ls-tree --name-only $env:BASE_SHA -- $file
+          if ($LASTEXITCODE) { throw 'Cannot inspect routes in the base revision.' }
+          if (-not $baseFile) {
+            ./scenarios/retailx-github-copilot/scripts/Sync-CheckoutRoutes.ps1 Validate -Healthy
+            $initial = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+            if ($initial.ROUTE_CHANGE_REF -cne 'baseline') {
+              throw 'Initial route configuration must use the baseline reference.'
+            }
+            'Initial healthy baseline validated.'
+            exit 0
+          }
           git show "$($env:BASE_SHA):$file" | Set-Content -LiteralPath $previous -Encoding utf8NoBOM
           if ($LASTEXITCODE) { throw 'Cannot read the base revision of price-routes.json.' }
           $before = Get-Content -LiteralPath $previous -Raw | ConvertFrom-Json
