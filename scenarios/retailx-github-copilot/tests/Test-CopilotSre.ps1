@@ -55,6 +55,10 @@ $script:monitoringContributorAtGroup = $false
 $script:missingReaderPrincipal = $null
 $script:duplicateReaderPrincipal = $null
 $script:visibleTools = $tools
+$script:threads = @()
+$script:threadMessages = @{ state = 'Idle'; value = @() }
+$script:threadPermissions = @{ allow = @() }
+$script:hooks = @()
 function Save-RetailState { param($State, $Path) }
 function Get-SreConnection { param($State) return @{ endpoint = 'https://test.azuresre.ai'; resource = $script:agent } }
 function Invoke-TokenRequest {
@@ -90,7 +94,10 @@ function Invoke-SreRequest {
         if ($script:throwAfterWrite) { throw 'Simulated unknown write outcome.' }
         return @{}
     }
-    if ($Path -ceq '/api/v2/extendedAgent/hooks' -or $Path -ceq '/api/v1/threads') { return @{ value = @() } }
+    if ($Path -ceq '/api/v2/extendedAgent/hooks') { return @{ value = $script:hooks } }
+    if ($Path -ceq '/api/v1/threads') { return @{ value = $script:threads } }
+    if ($Path -cmatch '^/api/v1/threads/[0-9a-f-]+/messages$') { return $script:threadMessages }
+    if ($Path -cmatch '^/api/v2/threads/[0-9a-f-]+/permissions$') { return $script:threadPermissions }
     if ($Path -ceq "/api/v2/extendedAgent/$customAgentName/permissions") { return @{ allow = @() } }
     if ($Path -ceq '/api/v2/incidentManagement/checkConnectivityDetailed') { return @{ success = $true; incidentType = 'AzMonitor' } }
     $current = if ($script:store.ContainsKey($Path)) { $script:store[$Path] } else { $null }
@@ -103,6 +110,38 @@ function Invoke-SreRequest {
 
 Assert-Throws { Assert-CheckoutIssueTools @('github_list_issues', 'github_issue_read', 'github_assign_copilot_to_issue') } 'Assignment tool accepted.'
 Assert-Throws { Assert-CheckoutIssueTools @('github_list_issues', 'other_issue_read', 'github_issue_write') } 'Mixed connector accepted.'
+$script:threads = @(@{ id = '66666666-6666-6666-6666-666666666666' })
+$cancelledExecution = @{ status = 'Cancelled'; completedTimestamp = '2026-01-01T00:00:00Z' }
+$script:threadMessages.value = @(@{ azCliExecution = $cancelledExecution })
+Assert-CheckoutSreIdle @{}
+$cancelledExecution.completedTimestamp = [datetime]'2026-01-01T00:00:00Z'
+Assert-CheckoutSreIdle @{}
+$cancelledExecution.Remove('completedTimestamp')
+Assert-Throws { Assert-CheckoutSreIdle @{} } 'Cancellation without completion timestamp accepted.' 'An SRE thread or approval is unsettled.'
+foreach ($timestamp in @($null, 'not-a-timestamp')) {
+    $cancelledExecution.completedTimestamp = $timestamp
+    Assert-Throws { Assert-CheckoutSreIdle @{} } 'Unconfirmed cancellation accepted.' 'An SRE thread or approval is unsettled.'
+    Assert-Throws { Invoke-CheckoutConfigureSre $state 'owner/repo' $tools } 'Unconfirmed cancellation allowed configuration.' 'An SRE thread or approval is unsettled.'
+    Assert-True ($script:writes -eq 0 -and -not $state.pendingSre -and -not $state.sreConfigured) 'Unconfirmed cancellation submitted a configuration write.'
+}
+$cancelledExecution.completedTimestamp = '2026-01-01T00:00:00Z'
+foreach ($status in @('PendingAuthorization', 'Running', 'Unknown')) {
+    $cancelledExecution.status = $status
+    Assert-Throws { Assert-CheckoutSreIdle @{} } 'Unsettled execution accepted.' 'An SRE thread or approval is unsettled.'
+}
+$cancelledExecution.status = 'Cancelled'
+$script:threadMessages.state = 'PendingApproval'
+Assert-Throws { Assert-CheckoutSreIdle @{} } 'Non-idle thread accepted.' 'An SRE thread or approval is unsettled.'
+$script:threadMessages.state = 'Idle'
+$script:threadMessages.value += @{ approval = @{ status = 'Pending' } }
+Assert-Throws { Assert-CheckoutSreIdle @{} } 'Pending approval accepted.' 'An SRE thread or approval is unsettled.'
+$script:threadMessages.value = @(@{ azCliExecution = $cancelledExecution })
+$script:threadPermissions.allow = @('github_issue_write')
+Assert-Throws { Assert-CheckoutSreIdle @{} } 'Thread allow override accepted.' 'Unsafe or unavailable thread permission overrides.'
+$script:threadPermissions.allow = @()
+$script:hooks = @(@{ name = 'unexpected' })
+Assert-Throws { Assert-CheckoutSreIdle @{} } 'Unexpected hook accepted.' 'Unexpected SRE hooks may bypass approval.'
+$script:hooks = @()
 $result = Invoke-CheckoutConfigureSre $state 'owner/repo' $tools
 Assert-True ($result.Status -ceq 'SRE configuration verified' -and $state.sreConfigured) 'Configuration did not complete.'
 Assert-True ($script:writes -eq 3) 'Expected exactly three configuration writes.'
