@@ -129,7 +129,7 @@ cannot assign Copilot itself.
 | --- | --- |
 | Fault workflow refuses to run | Close the old fault PR, or restore `primary` on `main` |
 | Deploy waits | Approve the `retailx-copilot-deploy` environment |
-| No alert | Check `Ready`; the alert must be enabled and traffic flowing |
+| No alert | Check `Ready`; the alert must be enabled and traffic flowing. Confirm the approved recipient privately with the operator (set only in the provisioning session); never post it or infer it from the Azure sign-in |
 | SRE tool call fails | Check the connector token and the exact tool names in `ConfigureSre` |
 | Copilot not assignable | See the [GitHub setup checklist](github-setup.md) |
 | CI did not run on Copilot's PR | Approve and run workflows on the PR |

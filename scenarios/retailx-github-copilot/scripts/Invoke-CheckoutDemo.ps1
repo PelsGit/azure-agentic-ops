@@ -19,7 +19,9 @@ Required for a fresh deployment; enables the evaluation-only Arc-on-Azure backen
 Not supported by this scenario.
 
 .PARAMETER AlertEmail
-Alert recipient for Up. Defaults to RETAILTX_ALERT_EMAIL. Never committed.
+Approved alert recipient for Preflight and Up. Defaults to RETAILTX_ALERT_EMAIL, set privately in
+the provisioning session. Never committed, posted, or saved to a file or state, and never inferred
+from the Azure sign-in.
 .PARAMETER IssueRepository
 ConfigureSre: owner/name repository for the sanitized RCA issue.
 .PARAMETER SreIssueTools
@@ -210,10 +212,8 @@ function Invoke-Up {
     param([switch]$ValidateOnly)
     $previous = if (Test-Path -LiteralPath $statePath) { Get-CheckoutState } else { $null }
     if ($previous) { throw 'This generation already has a journal. Do not replay Up; retain state and reconcile the original operation before considering cleanup.' }
+    $AlertEmail = Resolve-CheckoutAlertEmail -Candidate $AlertEmail
     if (-not $ValidateOnly -and -not $PSCmdlet.ShouldProcess($groupName, 'Deploy the checkout environment')) { return }
-    if (-not $AlertEmail -or $AlertEmail -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') {
-        throw 'Provide -AlertEmail or RETAILTX_ALERT_EMAIL for the alert action group.'
-    }
     $account = Invoke-Az @('account', 'show')
     if ($account.user.type -cne 'user') { throw 'A signed-in human presenter is required for deployment.' }
     $credentials = Invoke-Az @('account', 'get-access-token', '--resource', 'https://management.azure.com/')

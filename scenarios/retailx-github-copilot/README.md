@@ -43,16 +43,24 @@ Requirements are PowerShell 7.2 or newer, Azure CLI with Bicep, Python 3,
 resources and scoped role assignments. Run from the repository root.
 Deployment incurs Azure charges.
 
+Supply the approved alert recipient privately in the provisioning session only.
+Set `RETAILTX_ALERT_EMAIL` in that session (or pass `-AlertEmail` for one
+invocation); never commit, post, or save the address in a script, state file,
+or GitHub, and never infer it from the Azure sign-in. A fresh estate must pass
+`Preflight -WithArc` in the same session before `Up`; both stop before any
+provider validation or deployment while the recipient is missing or invalid.
+Later commands do not need the address.
+
 ```powershell
 $sub = '<subscription-id>'
 $environment = '<environment-name>'
 $region = 'swedencentral'
-$email = '<demo-alert-recipient>'
+$env:RETAILTX_ALERT_EMAIL = '<approved-alert-recipient>' # this session only; do not save or commit
 $demo = '.\scenarios\retailx-github-copilot\scripts\Invoke-CheckoutDemo.ps1'
 $identity = '.\scenarios\retailx-github-copilot\scripts\Invoke-CheckoutDeployIdentity.ps1'
 
-& $demo Preflight -SubscriptionId $sub -EnvironmentName $environment -Location $region -WithArc -AlertEmail $email
-& $demo Up -SubscriptionId $sub -EnvironmentName $environment -Location $region -WithArc -AlertEmail $email
+& $demo Preflight -SubscriptionId $sub -EnvironmentName $environment -Location $region -WithArc
+& $demo Up -SubscriptionId $sub -EnvironmentName $environment -Location $region -WithArc
 & $demo PublishFrontend -SubscriptionId $sub -EnvironmentName $environment
 & $demo ProbeArc -SubscriptionId $sub -EnvironmentName $environment
 & $demo PrepareArc -SubscriptionId $sub -EnvironmentName $environment
@@ -88,7 +96,13 @@ $tools = @('<prefix>list_issues', '<prefix>issue_read', '<prefix>issue_write') #
 & $demo Ready -SubscriptionId $sub -EnvironmentName $environment
 ```
 
-`Ready` must report `ready=True` before presenting. Then follow the
+This connector step is a separate human action after provisioning: a human
+creates the limited credential in the SRE portal, and only then does the
+operator run `ConfigureSre`. If `EnableAlert` reports a pending outcome, run
+`ObserveAlert` to settle that original operation; do not replay it.
+`EnableAlert` re-verifies the owned action group's single email receiver
+before enabling the alert. `Ready` must report `ready=True` before
+presenting. Then follow the
 [presenter guide](docs/presenter-guide.md). The
 [GitHub setup checklist](docs/github-setup.md) lists the one-time repository
 settings.

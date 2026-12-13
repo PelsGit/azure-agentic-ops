@@ -105,6 +105,36 @@ def test_ci_transition_step(tmp_path, before, after, invalid_base, valid):
     assert (result.returncode == 0) is valid, result.stdout + result.stderr
 
 
+def test_alert_recipient_comes_from_private_session_never_azure_sign_in():
+    script = (SCENARIO / "scripts" / "Invoke-CheckoutDemo.ps1").read_text(encoding="utf-8")
+    helpers = (SCENARIO / "scripts" / "checkout" / "Checkout.Deployment.ps1").read_text(
+        encoding="utf-8"
+    )
+    assert "[string]$AlertEmail = $env:RETAILTX_ALERT_EMAIL" in script
+    assert "account.user.name" not in script and "userPrincipalName" not in script
+    assert "function Resolve-CheckoutAlertEmail" in helpers
+    assert r"'^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$'" in helpers
+    assert "never inferred from the Azure sign-in" in helpers
+    resolve = script.index("Resolve-CheckoutAlertEmail -Candidate $AlertEmail")
+    confirm = script.index("Deploy the checkout environment")
+    account = script.index("'account', 'show'")
+    assert resolve < confirm < account
+
+
+def test_readme_requires_private_recipient_and_post_provision_verification():
+    readme = (SCENARIO / "README.md").read_text(encoding="utf-8")
+    assert "$env:RETAILTX_ALERT_EMAIL = '<approved-alert-recipient>'" in readme
+    assert "<demo-alert-recipient>" not in readme
+    assert "never infer it from the Azure sign-in" in readme
+    assert "never commit, post, or save the address" in readme
+    assert "pass\n`Preflight -WithArc`" in readme
+    assert "in the same session before `Up`" in readme
+    steps = ["ConfigureSre", "VerifySre", "EnableAlert", "Ready"]
+    positions = [readme.index(f"& $demo {step}") for step in steps]
+    assert positions == sorted(positions)
+    assert "`ready=True`" in readme
+
+
 def test_baseline_routes_are_healthy():
     routes = json.loads((ROOT / ROUTES).read_text(encoding="utf-8"))
     assert routes == {

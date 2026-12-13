@@ -192,6 +192,27 @@ $failure = $null
 try { $null = Resolve-CheckoutLocation -Previous $previous } catch { $failure = $_ }
 Assert-Test ($failure -and $failure.Exception.Message.Contains('inconsistent')) 'Conflicting saved regions must fail closed.'
 
+foreach ($invalid in @($null, '', '   ', 'not-an-email', '<demo-alert-recipient>', 'ops @example.invalid',
+        'ops<admin>@example.invalid')) {
+    $failure = $null
+    try { $null = Resolve-CheckoutAlertEmail -Candidate $invalid } catch { $failure = $_ }
+    $trimmed = if ($null -eq $invalid) { '' } else { $invalid.Trim() }
+    Assert-Test ($failure -and $failure.Exception.Message.Contains('RETAILTX_ALERT_EMAIL') -and
+        $failure.Exception.Message.Contains('never inferred from the Azure sign-in') -and
+        (-not $trimmed -or -not $failure.Exception.Message.Contains($trimmed))) `
+        'A missing or invalid alert recipient must fail with private session guidance and must not echo the address.'
+}
+Assert-Test ((Resolve-CheckoutAlertEmail -Candidate '  presenter@example.invalid  ') -ceq 'presenter@example.invalid') `
+    'Surrounding whitespace in the private session value must be trimmed before provider validation.'
+Assert-Test ((Resolve-CheckoutAlertEmail -Candidate 'presenter@example.invalid') -ceq 'presenter@example.invalid') `
+    'An approved recipient set privately must pass the Preflight email gate.'
+$entryText = Get-Content -Raw (Join-Path $repository 'scripts\Invoke-CheckoutDemo.ps1')
+$resolveIndex = $entryText.IndexOf('Resolve-CheckoutAlertEmail -Candidate $AlertEmail', [StringComparison]::Ordinal)
+$processIndex = $entryText.IndexOf('Deploy the checkout environment', [StringComparison]::Ordinal)
+$accountIndex = $entryText.IndexOf("'account', 'show'", [StringComparison]::Ordinal)
+Assert-Test ($resolveIndex -ge 0 -and $resolveIndex -lt $processIndex -and $processIndex -lt $accountIndex) `
+    'Preflight and Up must resolve the private recipient before confirmation or any Azure request.'
+
 function Invoke-Az { @(@{ name = 'rxgh-oba-reader-demo01' }) }
 $failure = $null
 try { Assert-CheckoutFreshDeploymentHistory } catch { $failure = $_ }

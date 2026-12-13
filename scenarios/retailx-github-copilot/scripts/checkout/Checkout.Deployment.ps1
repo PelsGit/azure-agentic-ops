@@ -1,4 +1,17 @@
 #Requires -Version 7.2
+function Resolve-CheckoutAlertEmail {
+    <#
+    .SYNOPSIS
+    Resolve the approved alert recipient for Preflight and Up without exposing it in errors.
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$Candidate)
+    $resolved = if ($null -eq $Candidate) { '' } else { $Candidate.Trim() }
+    if ($resolved -cnotmatch '^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$') {
+        throw 'Provide the approved alert recipient privately in this provisioning session: set $env:RETAILTX_ALERT_EMAIL, or pass -AlertEmail for this invocation only. Do not commit, post, or save the address in a script, state file, or GitHub. The recipient is never inferred from the Azure sign-in.'
+    }
+    return $resolved
+}
+
 function Resolve-CheckoutLocation {
     param([hashtable]$Previous, [string]$Requested)
     if (-not $Previous) {
