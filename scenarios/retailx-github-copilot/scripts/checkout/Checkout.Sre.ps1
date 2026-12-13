@@ -335,7 +335,9 @@ function Assert-CheckoutSreIdle {
         if ($messages.state -cne 'Idle' -or $messages.value -isnot [System.Collections.IList] -or
             @($messages.value | Where-Object {
                 ($_['approval'] -and $_.approval.status -cnotin @('Approved', 'Rejected', 'Expired')) -or
-                ($_['azCliExecution'] -and $_.azCliExecution.status -cnotin @('Completed', 'Failed'))
+                ($_['azCliExecution'] -and $_.azCliExecution.status -cnotin @('Completed', 'Failed') -and
+                    -not ($_.azCliExecution.status -ceq 'Cancelled' -and
+                        ($_.azCliExecution['completedTimestamp'] -as [DateTimeOffset])))
             }).Count) { throw 'An SRE thread or approval is unsettled.' }
         $permissions = Invoke-SreRequest $Connection GET "/api/v2/threads/$id/permissions"
         if ($permissions -isnot [System.Collections.IDictionary] -or -not $permissions.Contains('allow') -or
