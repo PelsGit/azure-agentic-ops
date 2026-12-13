@@ -3,9 +3,10 @@
 .SYNOPSIS
 Lifecycle for the independent Retailx GitHub Copilot checkout scenario.
 .DESCRIPTION
-Up deploys the isolated checkout and publishes its front end; PublishFrontend republishes it
-idempotently. SRE configuration is a separate explicit operation. EnableAlert requires fresh
-telemetry and a verified SRE profile. This lifecycle never changes price routes: the latency fault
+Up deploys the isolated checkout and publishes its front end; PublishFrontend publishes it
+only when no earlier frontend publication is unsettled. SRE configuration is a separate
+explicit operation. EnableAlert requires fresh telemetry and a verified SRE profile. This
+lifecycle never changes price routes: the latency fault
 and its fix are reviewed pull requests to infra/checkout/price-routes.json, applied by the
 environment-gated route deploy workflow.
 .PARAMETER Action
@@ -174,6 +175,7 @@ function Invoke-SreRequest {
 
 function Publish-Frontend {
     param([Parameter(Mandatory)][hashtable]$State)
+    Assert-CheckoutFrontendSettled -State $State
     $package = Join-Path $stateDirectory 'checkout-frontend.zip'
     $sources = @('app.py', 'requirements.txt', 'static') | ForEach-Object { Join-Path $repository "app\checkout\frontend\$_" }
     Compress-Archive -Path $sources -DestinationPath $package -Force
@@ -328,7 +330,7 @@ function Invoke-Ready {
     $blockers = [Collections.Generic.List[string]]::new()
     if ($null -ne $state['pendingFrontend'] -and
         ($state['pendingFrontend'] -isnot [bool] -or $state['pendingFrontend'])) {
-        $blockers.Add('Frontend publication is unsettled; run PublishFrontend (idempotent republish).')
+        $blockers.Add('Frontend publication is unsettled; run ObserveFrontend and retain the original journal and ZIP. Do not replay the upload.')
     }
 
     $health = $null
@@ -397,8 +399,8 @@ function Invoke-Ready {
 }
 
 function Invoke-PublishFrontend {
-    <# Idempotent republish of the same front-end ZIP, as the original Retailx lifecycle does. #>
     $state = Get-CheckoutState
+    Assert-CheckoutFrontendSettled -State $state
     if ($state.phase -cnotin @('deployed', 'ready-pending-telemetry')) { throw "Unexpected phase '$($state.phase)'; run Up first." }
     $group = Invoke-Az @('group', 'show', '--name', $groupName)
     if ($group.tags.managedBy -cne 'invoke-retailxgh-checkout' -or $group.tags.demo -cne 'retailx-github-copilot' -or
@@ -411,7 +413,7 @@ function Invoke-PublishFrontend {
         try { $routes = (Invoke-RestMethod -Uri "$($state.outputs.webAppUrl)/health" -TimeoutSec 20).routes }
         catch { Start-Sleep -Seconds 15 }
     } while (-not $routes -and [DateTimeOffset]::UtcNow -lt $deadline)
-    if (-not $routes) { throw 'Front end published but /health did not answer; rerun PublishFrontend.' }
+    if (-not $routes) { throw 'Front end published but /health did not answer; inspect the deployment and health without replaying the upload.' }
     $state = Get-CheckoutState
     $state.phase = 'ready-pending-telemetry'
     $state.updatedAt = [DateTimeOffset]::UtcNow.ToString('o')

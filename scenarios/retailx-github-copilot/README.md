@@ -68,6 +68,11 @@ never resubmit. `Up` records ownership under the repository-root
 `.azure/retailx-github-copilot/<environment>/`; preserve this ignored
 directory until verified cleanup.
 
+If frontend publication is unsettled, run `ObserveFrontend`. Do not rerun
+`Up` or `PublishFrontend`, overwrite the retained ZIP, or edit the journal.
+A successful later deployment or a healthy site does not establish the
+original upload's outcome; unresolved cases require reviewed reconciliation.
+
 Create the GitHub deployment identity and environment:
 
 ```powershell

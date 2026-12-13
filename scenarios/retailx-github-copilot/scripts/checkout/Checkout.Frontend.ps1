@@ -1,5 +1,13 @@
 #Requires -Version 7.2
 
+function Assert-CheckoutFrontendSettled {
+    param([Parameter(Mandatory)][hashtable]$State)
+    if ($null -ne $State['pendingFrontend'] -and
+        ($State['pendingFrontend'] -isnot [bool] -or $State['pendingFrontend'])) {
+        throw 'Frontend publication is unsettled. Run ObserveFrontend; preserve the journal and ZIP, and do not replay the upload.'
+    }
+}
+
 function Get-CheckoutFrontendObservation {
     <#
     .SYNOPSIS

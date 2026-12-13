@@ -510,7 +510,7 @@ Assert-Test ($observation.status -ceq 'NoPendingFrontend' -and $script:frontendC
     $script:legacyWrites -eq 0) 'No pending publish requires no Azure request or state write.'
 
 . (Join-Path $repository 'scripts\checkout\Checkout.Faults.ps1')
-foreach ($name in @('Invoke-Up', 'Invoke-Down', 'Invoke-Ready')) {
+foreach ($name in @('Invoke-Up', 'Invoke-Down', 'Invoke-Ready', 'Invoke-PublishFrontend', 'Publish-Frontend')) {
     $definition = $parsed.Find({ param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
         }, $true)
@@ -518,10 +518,29 @@ foreach ($name in @('Invoke-Up', 'Invoke-Down', 'Invoke-Ready')) {
 }
 function Get-CheckoutState { return $state }
 $script:releaseRequests = 0
+$script:archiveRequests = 0
+function Compress-Archive { $script:archiveRequests++ }
 function Invoke-Az {
     param([string[]]$Arguments)
     $script:releaseRequests++
     throw 'Unexpected Azure request.'
+}
+foreach ($settled in @($null, $false)) {
+    Assert-CheckoutFrontendSettled @{ pendingFrontend = $settled }
+    Assert-Test ($script:releaseRequests -eq 0 -and $script:archiveRequests -eq 0 -and $script:legacyWrites -eq 0) `
+        'An absent or settled frontend journal must not block publication or perform any work.'
+}
+foreach ($pending in @($true, @{}, 'unknown')) {
+    $state = @{ pendingFrontend = $pending; phase = 'deployed' }
+    $before = $state | ConvertTo-Json -Depth 20 -Compress
+    foreach ($action in @({ Invoke-PublishFrontend }, { Publish-Frontend $state })) {
+        $failure = $null
+        try { & $action } catch { $failure = $_ }
+        Assert-Test ($null -ne $failure -and $failure.Exception.Message -like '*do not replay the upload*' -and
+            $script:releaseRequests -eq 0 -and $script:archiveRequests -eq 0 -and $script:legacyWrites -eq 0 -and
+            ($state | ConvertTo-Json -Depth 20 -Compress) -ceq $before) `
+            'An unsettled frontend journal must block both publication paths before reads, archive creation or state writes.'
+    }
 }
 foreach ($journal in @(@{ pendingFrontend = $true }, @{ pendingFrontend = @{} }, @{ pendingSre = @{ id = 'x' } })) {
     $state = $journal
@@ -572,6 +591,10 @@ foreach ($pending in @($true, @{}, $false)) {
     Assert-Test ($ready.ready -eq $settled -and ($settled -or $ready.blockers -like '*Frontend publication is unsettled*') -and
         $script:legacyWrites -eq 0 -and ($state | ConvertTo-Json -Depth 20 -Compress) -ceq $before) `
         'Only a settled frontend journal with healthy primary evidence is ready; Ready never writes state.'
+    if (-not $settled) {
+        Assert-Test ($ready.blockers -like '*ObserveFrontend*' -and $ready.blockers -notlike '*run PublishFrontend*') `
+            'Readiness must direct unresolved uploads to observation rather than replay.'
+    }
 }
 function Invoke-WebRequest {
     return @{ StatusCode = 200; Content = '{"routes":{"BE":"legacy","NL":"primary"}}' }
