@@ -114,6 +114,64 @@ def test_baseline_routes_are_healthy():
     }
 
 
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required")
+@pytest.mark.parametrize(("foreign", "drift", "ok"), [
+    (False, False, True),
+    (True, False, False),
+    (False, True, False),
+])
+def test_route_check_uses_scoped_site_read_without_publishing_credentials(
+    tmp_path, foreign, drift, ok
+):
+    source = SYNC.read_text(encoding="utf-8")
+    marker = (
+        "Import-Module (Join-Path $PSScriptRoot "
+        "'..\\..\\..\\scripts\\Azure.Common.psm1') -Force"
+    )
+    assert source.count(marker) == 1
+    mock = """
+function Invoke-RetailAzure {
+    param([guid]$SubscriptionId, [string[]]$Arguments)
+    if ($Arguments[0] -ceq 'rest') {
+        $uri = $Arguments[[array]::IndexOf($Arguments, '--url') + 1]
+        $expected = "/subscriptions/$SubscriptionId/resourceGroups/" +
+            'rg-retailxgh-checkout-demo01-swedencentral/providers/Microsoft.Web/sites/' +
+            'app-rxgh-checkout-demo01-abcdef?api-version=2024-11-01'
+        if ($Arguments[1] -cne '--method' -or $Arguments[2] -cne 'get' -or
+            $uri -cne $expected) {
+            throw 'Unexpected site request.'
+        }
+        return @{ name = 'app-rxgh-checkout-demo01-abcdef'; hostName = 'example.invalid'
+            demo = $(if ($env:FOREIGN -eq '1') { 'other' } else { 'retailx-github-copilot' })
+            component = 'checkout-web'; managedBy = 'invoke-retailxgh-checkout' }
+    }
+    if (($Arguments[0..3] -join ' ') -cne 'webapp config appsettings list') {
+        throw 'Unexpected Azure request.'
+    }
+    $be = if ($env:DRIFT -eq '1') { 'legacy' } else { 'primary' }
+    return @(@{ name = 'PRICE_ROUTE_BE'; value = $be },
+        @{ name = 'PRICE_ROUTE_NL'; value = 'primary' },
+        @{ name = 'ROUTE_CHANGE_REF'; value = 'baseline' })
+}
+"""
+    script = tmp_path / "sync.ps1"
+    script.write_text(source.replace(marker, mock), encoding="utf-8")
+    result = subprocess.run(
+        [PWSH, "-NoProfile", "-File", str(script), "Check",
+         "-SubscriptionId", "00000000-0000-0000-0000-000000000001",
+         "-ResourceGroup", "rg-retailxgh-checkout-demo01-swedencentral",
+         "-WebAppName", "app-rxgh-checkout-demo01-abcdef",
+         "-RoutesPath", str(ROOT / ROUTES)],
+        env=os.environ | {"FOREIGN": str(int(foreign)), "DRIFT": str(int(drift))},
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert (result.returncode == 0) is ok, result.stdout + result.stderr
+    if foreign:
+        assert "refusing" in result.stderr
+    if drift:
+        assert "differ" in result.stderr
+
+
 def routes(path, be, ref):
     body = {"PRICE_ROUTE_BE": be, "PRICE_ROUTE_NL": "primary", "ROUTE_CHANGE_REF": ref}
     path.write_text(json.dumps(body))
