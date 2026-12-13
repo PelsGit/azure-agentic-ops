@@ -101,9 +101,11 @@ Import-Module (Join-Path $PSScriptRoot '..\..\..\scripts\Azure.Common.psm1') -Fo
 
 function Assert-ScenarioWebApp {
     <# Refuse any app that is not this scenario's tagged checkout front end. #>
+    # az webapp show also requests publishing credentials, outside the route-writer role.
+    $siteId = "/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroup/providers/Microsoft.Web/sites/$WebAppName"
     $app = Invoke-RetailAzure -SubscriptionId $SubscriptionId -Arguments @(
-        'webapp', 'show', '--resource-group', $ResourceGroup, '--name', $WebAppName,
-        '--query', '{name:name, hostName:defaultHostName, demo:tags.demo, component:tags.component, managedBy:tags.managedBy}')
+        'rest', '--method', 'get', '--url', "${siteId}?api-version=2024-11-01",
+        '--query', '{name:name, hostName:properties.defaultHostName, demo:tags.demo, component:tags.component, managedBy:tags.managedBy}')
     if ($app.demo -cne 'retailx-github-copilot' -or $app.component -cne 'checkout-web' -or
         $app.managedBy -cne 'invoke-retailxgh-checkout') {
         throw 'Target web app is not the Retailx GitHub Copilot checkout front end; refusing.'

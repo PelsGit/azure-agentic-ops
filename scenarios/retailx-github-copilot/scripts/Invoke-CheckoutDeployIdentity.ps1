@@ -58,7 +58,7 @@ $roleName = "Retailx GitHub Copilot checkout route writer ($EnvironmentName)"
 $statePath = Join-Path $repositoryRoot ".azure\retailx-github-copilot\$EnvironmentName\checkout-deploy-state.json"
 $secretNames = @('AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID')
 $variableNames = @('CHECKOUT_RESOURCE_GROUP', 'CHECKOUT_WEBAPP_NAME')
-# Enough for 'az webapp show' and 'az webapp config appsettings list/set'; no code deploy or other resource types.
+# Enough for ARM site metadata and 'az webapp config appsettings list/set'; no publishing credentials or code deploy.
 $roleActions = @('Microsoft.Web/sites/read', 'Microsoft.Web/sites/config/read',
     'Microsoft.Web/sites/config/write', 'Microsoft.Web/sites/config/list/action')
 
