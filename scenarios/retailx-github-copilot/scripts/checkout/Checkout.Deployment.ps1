@@ -1,4 +1,9 @@
 #Requires -Version 7.2
+function Assert-CheckoutInitialRoutes {
+    param([Parameter(Mandatory)][string]$RoutesPath)
+    & (Join-Path $repository 'scripts\Sync-CheckoutRoutes.ps1') Validate -Healthy -RoutesPath $RoutesPath | Out-Null
+}
+
 function Resolve-CheckoutLocation {
     param([hashtable]$Previous, [string]$Requested)
     if (-not $Previous) {
