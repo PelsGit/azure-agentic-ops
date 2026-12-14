@@ -10,7 +10,7 @@ lifecycle never changes price routes: the latency fault
 and its fix are reviewed pull requests to infra/checkout/price-routes.json, applied by the
 environment-gated route deploy workflow.
 .PARAMETER Action
-Preflight, Up, PublishFrontend, Ready, Down, ProbeArc, PrepareArc, ObserveArc, ObserveFrontend, ConfigureSre, VerifySre, ObserveSre, EnableAlert or ObserveAlert.
+Preflight, Up, PublishFrontend, RecreateFrontend, Ready, Down, ProbeArc, PrepareArc, ObserveArc, ObserveFrontend, ConfigureSre, VerifySre, ObserveSre, EnableAlert or ObserveAlert.
 .PARAMETER Location
 Region for a fresh environment (default swedencentral). Later commands use the saved region.
 An explicit different region is rejected until owned teardown completes.
@@ -28,7 +28,7 @@ ConfigureSre: exact SRE Agent GitHub connector issue tool names.
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
 param(
-    [Parameter(Mandatory, Position = 0)][ValidateSet('Preflight', 'Up', 'PublishFrontend', 'Ready', 'Down', 'ProbeArc', 'PrepareArc', 'ObserveArc', 'ObserveFrontend', 'ConfigureSre', 'VerifySre', 'ObserveSre', 'EnableAlert', 'ObserveAlert')][string]$Action,
+    [Parameter(Mandatory, Position = 0)][ValidateSet('Preflight', 'Up', 'PublishFrontend', 'RecreateFrontend', 'Ready', 'Down', 'ProbeArc', 'PrepareArc', 'ObserveArc', 'ObserveFrontend', 'ConfigureSre', 'VerifySre', 'ObserveSre', 'EnableAlert', 'ObserveAlert')][string]$Action,
     [Parameter(Mandatory)][guid]$SubscriptionId,
     [string]$EnvironmentName = 'checkout01',
     [ValidatePattern('^[a-z][a-z0-9]+$')][string]$Location,
@@ -425,7 +425,7 @@ function Invoke-PublishFrontend {
 function Invoke-Down {
     $state = Get-CheckoutState
     if ($state['pendingSre'] -or $state['pendingArcCommand'] -or $state['pendingArcBootstrap'] -or
-        $state['pendingArcMonitoring'] -or $state['pendingAlertEnable'] -or
+        $state['pendingArcMonitoring'] -or $state['pendingAlertEnable'] -or $state['pendingFrontendRecreate'] -or
         ($null -ne $state['pendingFrontend'] -and $state['pendingFrontend'] -isnot [bool])) {
         throw 'An operation has an unknown or pending outcome. Observe and reconcile it before cleanup; retain state.'
     }
@@ -504,6 +504,13 @@ switch ($Action) {
     'Up' { Invoke-Up }
     'Ready' { Invoke-Ready }
     'PublishFrontend' { Invoke-PublishFrontend }
+    'RecreateFrontend' {
+        $lifecycle = $PSCmdlet
+        $target = $groupName
+        Invoke-CheckoutFrontendRecreate -State (Get-CheckoutState) -ShouldProcess {
+            param($operation) $lifecycle.ShouldProcess($target, $operation)
+        }.GetNewClosure()
+    }
     'PrepareArc' { Invoke-PrepareArc }
     'Down' { Invoke-Down }
     'ProbeArc' {
