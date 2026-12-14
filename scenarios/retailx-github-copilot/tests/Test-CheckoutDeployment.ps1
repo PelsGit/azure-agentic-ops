@@ -215,7 +215,7 @@ $state = @{
 }
 $tags = @{ ownerToken = $state.ownerToken; demo = 'retailx-github-copilot'
     managedBy = 'invoke-retailxgh-checkout'; environmentId = $EnvironmentName }
-$alertQuery = 'AppRequests | where TimeGenerated > ago(5m) and Name == "POST /checkout" and Success == true | extend country = tostring(Properties["retail.country"]) | where country in ("BE", "NL") | summarize p95 = percentile(DurationMs, 95), n = count() by country | where n >= 5 and p95 > 1000'
+$alertQuery = 'AppRequests | where TimeGenerated > ago(5m) and Name == "POST /checkout" and Success == true | extend country = tostring(Properties["retail.country"]) | where country in ("BE", "NL") | summarize p50 = percentile(DurationMs, 50), n = count() by country | where n >= 5 and p50 > 1000'
 Assert-Test ((Get-Content -Raw (Join-Path $repository 'infra\checkout\latency-alert.bicep')).Contains($alertQuery)) `
     'The admission check and deployed alert query must agree.'
 function Reset-AlertTest {
@@ -427,6 +427,26 @@ $script:etag = '"v2"'
 $result = Complete-CheckoutAlertObservation -State $state
 Assert-Test ($result.status -ceq 'EnabledObserved' -and $script:patches -eq 1 -and -not $state['pendingAlertEnable']) `
     'Read-only observation must settle the enabled generation without replay.'
+
+$script:alertDeploys = 0
+$script:liveBeRoute = 'primary'
+function Get-CheckoutRouteSettings {
+    param($State)
+    return @{ PRICE_ROUTE_BE = $script:liveBeRoute; PRICE_ROUTE_NL = 'primary' }
+}
+function Assert-CheckoutLatencyAlertSettled { param($State) }
+function Initialize-CheckoutLatencyAlert { param($State) $script:alertDeploys++; $script:alert.properties.enabled = $false }
+Reset-AlertTest
+$script:liveBeRoute = 'legacy'
+$failure = $null
+try { Invoke-CheckoutUpdateAlert -State $state } catch { $failure = $_ }
+Assert-Test ($failure.Exception.Message -like '*must be primary*' -and $script:alertDeploys -eq 0) `
+    'UpdateAlert must not replace the rule while a live route is degraded.'
+$script:liveBeRoute = 'primary'
+$script:alert.properties.enabled = $true
+$result = Invoke-CheckoutUpdateAlert -State $state
+Assert-Test ($result.status -ceq 'UpdatedDisabled' -and $script:alertDeploys -eq 1 -and $script:patches -eq 0) `
+    'UpdateAlert must deploy once and leave enablement to EnableAlert.'
 
 $tokens = $null
 $parseErrors = $null
