@@ -1,5 +1,5 @@
 {
-  "PRICE_ROUTE_BE": "legacy",
+  "PRICE_ROUTE_BE": "primary",
   "PRICE_ROUTE_NL": "primary",
   "ROUTE_CHANGE_REF": "CHG-2"
 }
