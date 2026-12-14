@@ -39,8 +39,10 @@ Verify these before a demo because administrators can change them:
 - Actions default workflow permissions are read-only, with **Allow GitHub
   Actions to create and approve pull requests** enabled so the fault workflow
   can open its PR.
-- `main` does not require an approving review. This is a single-maintainer
-  demo repository, so the presenter reviews PRs and merges them directly.
+- `main` requires a pull request (admins included) but no approving review.
+  This is a single-maintainer demo repository, so the presenter reviews PRs
+  and merges them directly. The PR requirement stops unreviewed workflow code,
+  which runs on Copilot's pushes without approval, from pushing to `main`.
 - Labels `retailx-copilot-fault` and `retailx-copilot-incident` exist.
 - Copilot coding agent (`copilot-swe-agent`) is assignable to issues.
 - **Require approval for workflow runs** is disabled under **Settings >
