@@ -450,7 +450,9 @@ function Invoke-Down {
         }
     }
     if ($state.schemaVersion -eq 2) { Restore-CheckoutCleanupOutputs $state }
-    if ($exists -and $state['sreConfigured']) { Assert-CheckoutIncidentsSettled $state }
+    if ($exists -and $state['sreConfigured']) {
+        Assert-CheckoutIncidentsSettled $state -Connection (Get-CheckoutSafeSreConnection $state)
+    }
     Assert-CheckoutSreSubscriptionIsolation $state
     if ($state.schemaVersion -eq 2 -and $state.enableArc) { Remove-CheckoutArcRole $state }
     if ($state.outputs.ContainsKey('sreMonitoringAssignmentId') -and $state.outputs.sreMonitoringAssignmentId) {

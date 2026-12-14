@@ -737,6 +737,35 @@ try { Invoke-Down 3>$null } catch { $failure = $_ }
 Assert-Test ($failure.Exception.Message -like '*fault is active*' -and $script:releaseRequests -eq 0 -and
     $script:legacyWrites -eq 0 -and $state.pendingFrontend -eq $true) `
     'A well-formed pending upload alone must not block cleanup, because deleting the owned app retires it.'
+$state = @{ sreConfigured = $true; schemaVersion = 1; ownerToken = 'synthetic-owner' }
+function Invoke-Az {
+    param([string[]]$Arguments)
+    switch ($Arguments[0..1] -join ' ') {
+        'group exists' { return $true }
+        'group show' {
+            return @{ tags = @{ managedBy = 'invoke-retailxgh-checkout'; demo = 'retailx-github-copilot'
+                    environmentId = $EnvironmentName; ownerToken = 'synthetic-owner' } }
+        }
+    }
+    throw "Unexpected Azure request: $($Arguments -join ' ')"
+}
+$sreConnection = @{ endpoint = 'synthetic-sre' }
+function Get-CheckoutSafeSreConnection { param($State) return $sreConnection }
+function Assert-CheckoutIncidentsSettled {
+    param($State, $Connection)
+    $script:incidentConnection = $Connection
+    throw 'Synthetic stop after the incident check.'
+}
+$failure = $null
+try { Invoke-Down } catch { $failure = $_ }
+Assert-Test ($failure.Exception.Message -like '*Synthetic stop*' -and
+    [object]::ReferenceEquals($script:incidentConnection, $sreConnection)) `
+    'Down must check SRE incidents with a read-only SRE connection, or every post-demo cleanup fails.'
+function Invoke-Az {
+    param([string[]]$Arguments)
+    $script:releaseRequests++
+    throw 'Unexpected Azure request.'
+}
 function Test-Path { param([string]$LiteralPath) return $LiteralPath -ceq $statePath }
 $state = @{ pendingFrontend = $true; phase = 'deployed' }
 $before = $state | ConvertTo-Json -Depth 20 -Compress
