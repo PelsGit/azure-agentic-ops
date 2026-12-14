@@ -20,6 +20,18 @@ def load(name):
     return (WORKFLOWS / f"retailx-github-copilot-{name}.yml").read_text(encoding="utf-8")
 
 
+def test_incident_handoff_requires_manual_specialist_and_route_only_fix():
+    profile = ".github/agents/retailx-checkout-engineer.agent.md"
+    _, metadata, instructions = (ROOT / profile).read_text(encoding="utf-8").split("---", 2)
+    assert load("ci").count(f"      - {profile}\n") == 2
+    assert "disable-model-invocation: true" in metadata.splitlines()
+    assert "target: github-copilot" in metadata.splitlines()
+    instructions = " ".join(instructions.split())
+    assert f"Change only `PRICE_ROUTE_BE` to `primary` in `{ROUTES}`" in instructions
+    assert "ValidateTransition -Transition Fix" in instructions
+    assert "stop without editing" in instructions
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_actions_are_pinned(name):
     for ref in re.findall(r"uses:\s*([^\s#]+)", load(name)):

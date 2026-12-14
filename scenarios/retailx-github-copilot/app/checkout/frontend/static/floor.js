@@ -1,16 +1,24 @@
 "use strict";
 // Safety stop for a forgotten visible tab; arrivals are paced, so this also bounds the request count.
 const MAX_SECONDS = 3600, QUEUE_LIMIT = 12;
+const positions = Array.from({length: QUEUE_LIMIT}, (_, i) => {
+  const row = Math.floor(i / 4), column = i % 4;
+  return [75 + 49 * (row === 1 ? column : 3 - column), 142 + 30 * row];
+});
+const seconds = ms => (ms / 1000).toFixed(2) + " s";
+const totals = () => ({wait: 0, served: 0, checkout: 0, completed: 0});
 const stores = infos.map(([country, , code]) => {
   const el = $(country);
   return {
     country, code, group: el.querySelector("[data-world]"), badge: el.querySelector(".status"),
     lights: [...el.querySelectorAll("[data-light]")], wait: el.querySelector("[data-wait]"),
+    timers: [...el.querySelectorAll("[data-timer]")], totals: totals(),
+    queueAverage: el.querySelector("[data-queue-average]"), average: el.querySelector("[data-average]"),
     last: el.querySelector("[data-last]"), queue: [], lane: [null, null, null], out: [], blocked: false
   };
 });
 let clock = 0, arrival = 0, paused = false, started = false, ended = false;
-let run = 0, deadline = 0, lastFrame = performance.now();
+let run = 0, deadline = 0, lastFrame = performance.now(), wave = 0;
 
 function badge(store, label, warn = false) {
   store.badge.textContent = label;
@@ -35,7 +43,7 @@ function canSend(store) {
 async function submit(store, lane) {
   lane.sent = true;
   const own = run;
-  const before = performance.now();
+  lane.at = performance.now();
   try {
     const response = await fetch("/checkout", {
       method: "POST", headers: {"Content-Type": "application/json"},
@@ -47,11 +55,13 @@ async function submit(store, lane) {
     if (own !== run) return;
     if (receipt.country !== store.country || receipt.store !== store.code || !receipt.transactionId ||
         !["primary", "legacy"].includes(receipt.priceRoute)) throw new Error("Invalid checkout receipt");
-    const elapsed = (performance.now() - before) / 1000;
-    store.last.textContent = elapsed.toFixed(2) + " s";
+    const elapsed = performance.now() - lane.at;
+    store.last.textContent = seconds(elapsed);
+    store.totals.checkout += elapsed;
+    store.totals.completed++;
+    store.average.textContent = seconds(store.totals.checkout / store.totals.completed);
     if (!store.blocked) badge(store, "Last: " + receipt.priceRoute, receipt.priceRoute === "legacy");
-    // Exaggerate the *measured time*, never the route flag. Walking time is illustrative too.
-    lane.release = clock + Math.min(elapsed * 3, 18);
+    lane.done = true;
   } catch (error) {
     // A previous run's late outcome must not block or relabel the new run.
     if (own !== run) return;
@@ -67,27 +77,48 @@ function step(dt) {
     endRun("Safety stop after 60 minutes.");
   }
   const arriving = clock >= arrival;
-  if (arriving) arrival = clock + 1.2;
+  // Nine arrivals per 10.8 seconds: short rushes at the original mean rate.
+  if (arriving) {
+    wave = (wave + 1) % 9;
+    arrival = clock + (wave ? .45 : 7.2);
+  }
   for (const s of stores) {
-    if (arriving && canSend(s) && s.queue.length < QUEUE_LIMIT) s.queue.push(person(s));
+    if (arriving && canSend(s) && s.queue.length < QUEUE_LIMIT) {
+      s.queue.push({...person(s), slot: QUEUE_LIMIT, waited: 0});
+    }
+    // Visit each bend even when several kiosks become free in one frame.
+    s.queue.forEach((p, i) => {
+      if (p.slot > i) {
+        if (move(p, ...positions[p.slot - 1], dt)) p.slot--;
+      } else if (canSend(s)) p.waited += dt;
+    });
     for (let i = 0; i < lanes.length; i++) {
-      if (!s.lane[i] && s.queue.length && canSend(s)) s.lane[i] = {p: s.queue.shift(), sent: false};
+      if (!s.lane[i] && s.queue[0]?.slot === 0 && canSend(s)) {
+        const p = s.queue.shift();
+        s.totals.wait += p.waited;
+        s.totals.served++;
+        s.queueAverage.textContent = seconds(1000 * s.totals.wait / s.totals.served);
+        s.lane[i] = {p, sent: false};
+      }
       const lane = s.lane[i];
-      let light = "#a5bba7";
+      let light = "#a5bba7", timer = "";
       if (lane && move(lane.p, 315, lanes[i], dt)) {
         if (!lane.sent && canSend(s)) {
-          lane.at = clock;
           void submit(s, lane);
         }
-        light = lane.failed ? "#bb3426" : clock - lane.at > 2.5 ? "#d27721" : "#47865b";
-        if (!lane.failed && clock >= lane.release) {
+        if (lane.failed) light = "#bb3426";
+        else if (lane.done) {
           s.out.push({p: lane.p, stage: 0, y: lanes[i]});
           s.lane[i] = null;
+        } else if (lane.sent) {
+          const elapsed = performance.now() - lane.at;
+          timer = seconds(elapsed);
+          light = elapsed > 2500 ? "#d27721" : "#47865b";
         }
       }
+      s.timers[i].textContent = timer;
       s.lights[i].setAttribute("fill", light);
     }
-    s.queue.forEach((p, i) => move(p, 222-(i%6)*29, 154+Math.floor(i/6)*28, dt));
     s.out = s.out.filter(o => {
       const target = [[318,o.y+25], [407,o.y+25], [471,188]][o.stage];
       if (move(o.p, ...target, dt)) o.stage++;
@@ -105,12 +136,15 @@ function resetFloor() {
   for (const s of stores) {
     [...s.queue, ...s.lane.filter(Boolean), ...s.out].forEach(item => (item.p || item).node.remove());
     s.queue = []; s.lane = [null, null, null]; s.out = []; s.blocked = false;
-    s.last.textContent = "—";
+    s.totals = totals();
+    s.timers.forEach(timer => { timer.textContent = ""; });
+    s.last.textContent = s.queueAverage.textContent = s.average.textContent = "—";
     s.wait.textContent = "0";
     badge(s, "No observation");
   }
   paused = ended = false;
   arrival = clock;
+  wave = 0;
 }
 $("start").onclick = () => {
   if ((started && !ended) || document.hidden) return;
@@ -131,7 +165,7 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 $("story").textContent = "Idle. Start to send synthetic purchases to the real checkout service.";
-$("legend").textContent = "Last checkout is the measured browser round-trip. Shopper movement and kiosk dwell are illustrative. One tab only; End the run when done. A run stops itself after 60 minutes.";
+$("legend").textContent = "Checkout measures successful browser round-trips. Queue wait counts time standing in line, not walking. Averages cover this run. Use one tab and end when done. Safety stop: 60 minutes.";
 stores.forEach(s => badge(s, "No observation"));
 controls();
 function frame(t) {
