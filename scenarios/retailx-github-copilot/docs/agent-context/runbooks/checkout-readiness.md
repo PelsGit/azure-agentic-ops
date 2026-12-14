@@ -62,17 +62,25 @@ AppDependencies
 | summarize n = count(), p95 = round(percentile(DurationMs, 95)), failures = countif(Success == false) by Target
 ```
 
-3. Live price routes, using exactly this read-only command:
+3. Live price routes, from the route and reviewed change reference that every
+   checkout reports. Never read App Service configuration or application
+   settings: listing settings is a secret-reading action your read-only roles
+   deliberately exclude.
 
-   ```azurecli
-   az webapp config appsettings list --subscription {{subscriptionId}} --resource-group {{resourceGroupName}} --name {{webAppName}} --query "[?name=='PRICE_ROUTE_BE' || name=='PRICE_ROUTE_NL' || name=='ROUTE_CHANGE_REF'].{name:name,value:value}" --only-show-errors -o json
-   ```
+```kusto
+AppRequests
+| where TimeGenerated > ago(15m) and Name == "POST /checkout"
+| extend country = tostring(Properties["retail.country"]), route = tostring(Properties["retail.price_route"]),
+    changeRef = tostring(Properties["retail.route_change_ref"])
+| summarize n = count(), newest = max(TimeGenerated) by country, route, changeRef
+```
 
    The declared routes in `scenarios/retailx-github-copilot/infra/checkout/price-routes.json` are
    `PRICE_ROUTE_BE=primary`, `PRICE_ROUTE_NL=primary` and
-   `ROUTE_CHANGE_REF=baseline`. Require exactly one entry for each name and
-   compare values case-sensitively. Do not invent lowercasing functions or
-   broaden the filter.
+   `ROUTE_CHANGE_REF=baseline`. For each country, use the row with the newest
+   checkout; compare its `route` and `changeRef` case-sensitively. A country
+   without checkouts in the last 15 minutes has an UNKNOWN route. Do not invent
+   lowercasing functions or broaden the filter.
 
 4. Alert coverage, one read per rule:
 
@@ -112,7 +120,7 @@ Rate the most severe finding.
 
 **RED: not ready for peak.**
 
-- `PRICE_ROUTE_BE` or `PRICE_ROUTE_NL` is not `primary`.
+- The newest `route` for BE or NL is not `primary`.
 - Any country has failed checkouts or non-primary checkouts in the last hour.
 - Any country has a last-hour checkout p95 of 500 ms or more.
 - Price dependencies fail, or any traffic uses `legacy-price-gateway`.
@@ -126,7 +134,7 @@ Rate the most severe finding.
 - A country has fewer than 5 checkouts in the last hour. The alerts need at
   least 5 requests in 5 minutes, so they stay silent without traffic.
 - A country's last-hour p95 is 50% or more above its earlier-23h p95.
-- `ROUTE_CHANGE_REF` is not `baseline` while both routes are `primary`.
+- The newest `changeRef` is not `baseline` while both routes are `primary`.
 - An alert rule is disabled.
 <!-- arc:start -->
 - The newest service observation is missing or more than 180 seconds old.

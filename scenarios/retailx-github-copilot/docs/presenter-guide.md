@@ -99,8 +99,10 @@ fires after a few minutes of sustained slow Belgian checkouts.
 ## 4. SRE investigates and opens an issue (5 to 10 minutes)
 
 1. In the SRE Agent portal, open the incident thread created by the alert.
-2. Show the read-only evidence: Belgian versus Dutch p95, the `legacy` route
-   setting and `ROUTE_CHANGE_REF`.
+2. Show the read-only evidence: Belgian versus Dutch p95 and the `legacy`
+   route and change reference (`CHG-n`) that every checkout reports in
+   Application Insights. SRE never reads App Service settings; if it asks for
+   extra permissions, reject the request and do not grant access.
 3. SRE requests one `issue_write` with `method=create`. Inspect the native
    approval card: owner and repository, title, a body with the marker line, the
    `retailx-copilot-incident` label and **no assignees**. Approve only that
