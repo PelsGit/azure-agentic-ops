@@ -28,7 +28,10 @@ flowchart LR
 3. Belgian checkouts slow down; Dutch checkouts stay fast. The alert triggers
    the SRE Agent, which investigates read-only and creates one **unassigned**
    issue without an approval card.
-4. A human reviews the issue and **manually assigns Copilot**. Copilot opens a
+4. A human reviews the Azure diagnosis and **manually assigns Copilot**,
+   selecting **Retailx Checkout Engineer** and **MAI Code 2** if available
+   (see the [presenter guide](docs/presenter-guide.md)). The agent checks
+   the code and route history independently before proposing a
    pull request restoring the Belgian route. CI validates the transition.
 5. A human reviews and merges it; the deploy runs and `Ready` proves
    recovery with fresh Belgian and Dutch checkout evidence.

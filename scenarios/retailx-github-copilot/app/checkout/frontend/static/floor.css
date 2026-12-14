@@ -23,7 +23,8 @@ small { color: #c8d2dc; }
 .status { border: 1px solid #689a90; border-radius: 20px; padding: 4px 9px; color: #c1f3dd; background: #213e3b; font-size: 13px; }
 .status.slow { color: #ffceba; background: #683a32; border-color: #bb715d; }
 .map { width: 100%; height: auto; display: block; border-block: 1px solid #495a69; background: radial-gradient(ellipse at 53% 42%, #485b6e, #293b4e 73%); }
-.metrics { display: grid; grid-template-columns: repeat(2, 1fr); }
+[data-timer] { fill: white; stroke: #121c29; stroke-width: 5px; paint-order: stroke; font: bold 16px system-ui; font-variant-numeric: tabular-nums; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
 .metrics strong { color: #fff3d8; font-size: 27px; font-variant-numeric: tabular-nums; }
 .metrics small { display: block; }
 footer { margin-bottom: 20px; }

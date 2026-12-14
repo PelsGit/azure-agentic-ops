@@ -33,7 +33,7 @@ function graphics(id){
     scene+=box(x,14,40,79,14,3,cream,'#d7c3a0','#a88f70');
   }
   scene+=tile(45,133,206,78,'#d7c5a5')+tile(48,136,200,72,'#e6d5b9')+lettering(58,226,0,'WACHTRIJ',11,'#81765f',true);
-  for(let x=77;x<235;x+=28)scene+=tile(x,168,10,2,'#b5a68d');
+  for(const y of [157,187])for(let x=88;x<220;x+=28)scene+=tile(x,y,10,2,'#b5a68d');
   for(let x=0;x<5;x++)scene+=poly('#8a9e85',[418+x*9,184],[423+x*9,188],[418+x*9,192]);
   // The entrance planter sits on the near corner, clear of the walking route.
   for(let i=0;i<3;i++){const x=20+i*19;scene+=box(x,247,0,17,17,14,'#daa988','#ad7358','#8e5c4d');const [a,b]=project(x+8,255,16);scene+=`<g transform="translate(${a} ${b})" fill="#638063"><path d="M0 2q-15 -1 -14 -17Q-1 -14 0 2" /><path fill="#799972" d="M0 1q-7 -16 2 -25Q11 -11 0 1"/><path fill="#476e61" d="M1 2q0 -16 14 -16Q15 0 1 2"/></g>`;}
@@ -41,11 +41,19 @@ function graphics(id){
     const x=332,[a,b]=project(x+9,y+8,44);
     return `<g data-fixture data-depth="${.31*x+.53*y}">`+tile(x+4,y-8,43,26,'#c7bca6')+box(x,y-12,0,31,23,25,'#f1ead9','#c8c8bc','#a9aaa2')+box(x-3,y-15,25,40,29,4,'#fffae7','#d6d3bf','#a6ae9f')+tile(x+17,y-5,13,12,'#405154',29)+box(x+7,y-4,29,4,5,10,'#b7b9ac','#727e7a','#576762')+box(x+1,y-3,36,23,4,14,'#64726d','#283e42','#506561')+poly('#75c8bb',[x+3,y+1,38],[x+22,y+1,38],[x+22,y+1,48],[x+3,y+1,48])+box(x+29,y-11,29,2.7,3,28,cream,'#989c90','#7e897c')+`<g transform="translate(${project(x+30,y-10,58)})"><rect data-light x="-3.6" y="-6" width="7.2" height="9.5" rx="2"/></g>`+lettering(x+3,y+11,8,'0'+(i+1),10,'#445954')+`</g>`;
   }).join('');
-  return `<svg class="map" viewBox="0 0 655 408" role="img" aria-label="${nl?'Utrecht':'Antwerp'} miniature market, produce stand, stocked aisles and three working self-checkouts"><ellipse cx="339" cy="287" rx="267" ry="52" transform="rotate(15 339 287)" fill="#142334" opacity=".43"/>${scene}<g data-world>${kiosks}</g></svg>`;
+  const timers=lanes.map(y=>`<text data-timer x="${project(315,y)[0]}" y="${project(315,y,39)[1]}" text-anchor="middle"></text>`).join('');
+  return `<svg class="map" viewBox="0 0 655 408" role="img" aria-label="${nl?'Utrecht':'Antwerp'} miniature market, produce stand, stocked aisles and three working self-checkouts"><ellipse cx="339" cy="287" rx="267" ry="52" transform="rotate(15 339 287)" fill="#142334" opacity=".43"/>${scene}<g data-world>${kiosks}</g>${timers}</svg>`;
 }
+const lanes=[112,186,251];
 const infos=[['NL','Utrecht','NL-401'],['BE','Antwerp','BE-102']];
-$('stores').innerHTML=infos.map(([id,city,code])=>`<article id="${id}"><div><div><small>${id==='NL'?'Netherlands':'Belgium'} &middot; ${code}</small><h2>${city}</h2></div><span class="status">Fast route</span></div>${graphics(id)}<div class="metrics"><div><strong data-wait>0</strong><small>Shoppers waiting</small></div><div><strong data-last>&mdash;</strong><small>Last checkout</small></div></div></article>`).join('');
-const colors=['#26756c','#b78239','#587ba5','#a05d57','#7e6a99'],lanes=[112,186,251],ns='http://www.w3.org/2000/svg';
+$('stores').innerHTML=infos.map(([id,city,code])=>`<article id="${id}"><div><div><small>${id==='NL'?'Netherlands':'Belgium'} &middot; ${code}</small><h2>${city}</h2></div><span class="status">Fast route</span></div>${graphics(id)}
+  <div class="metrics">
+    <div><strong data-wait>0</strong><small>Shoppers waiting</small></div>
+    <div><strong data-queue-average>&mdash;</strong><small>Avg queue wait</small></div>
+    <div><strong data-last>&mdash;</strong><small>Last checkout</small></div>
+    <div><strong data-average>&mdash;</strong><small>Avg checkout</small></div>
+  </div></article>`).join('');
+const colors=['#26756c','#b78239','#587ba5','#a05d57','#7e6a99'],ns='http://www.w3.org/2000/svg';
 let serial=0;
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
 function person(s){

@@ -58,13 +58,17 @@ The site opens on the **Store floor**. It has no simulated slowdown; slow
 Belgian checkouts appear only after the fault pull request is merged. In one
 presenter tab, select **Start live run**. Utrecht (`NL-401`) and
 Antwerp South (`BE-102`) each have three kiosks and room for twelve waiting
-shoppers. Healthy stores should keep up; aim to see three shoppers waiting in
-Antwerp within 30 seconds of slow checkouts while Utrecht has at most one.
+shoppers. Both stores receive waves of nine shoppers over about four seconds
+every 10.8 seconds. Healthy stores should keep up; watch for three shoppers
+still in line in Antwerp as Utrecht clears near the end of a rush.
 This is a rehearsal target, not a live-verified guarantee.
 
-**Last checkout** measures a real successful web checkout.
-Shopper motion and additional dwell (three times the observed duration,
-capped at 18 seconds) make its impact visible; these are not queue telemetry.
+Each kiosk timer runs from submission to receipt, with no extra dwell.
+**Last checkout** and **Avg checkout** measure successful browser round-trips,
+not Azure server duration. **Shoppers waiting** counts everyone in the
+serpentine line, including walkers. **Avg queue wait** averages stationary
+time in line for shoppers dispatched to a kiosk, including zero waits.
+These are simulated queue metrics. Both averages reset on a new run.
 No live control can change the route. Pause or hide the tab to stop new
 requests; outstanding requests settle. End the run to stop permanently.
 A run keeps sending until you select **End run**, so it covers the fault,
@@ -109,13 +113,23 @@ checkouts; a brief restart spike does not move the median.
 3. SRE creates one issue with `issue_write` `method=create` without an
    approval card. Show the call in the thread: a body with the marker line, the
    `retailx-copilot-incident` label and **no assignees**.
-4. Open the new issue in GitHub. It is unassigned.
+4. Open the unassigned issue. Compare the baseline and incident tables,
+   UTC timeline, dependency evidence and sanitized KQL. Highlight what SRE
+   ruled out and what still needs to be confirmed in the repository.
 
 ## 5. Hand off to GitHub Copilot (1 minute)
 
-Review the issue as the on-call engineer would. Then use **Assignees** on the
-issue to assign **Copilot**. This human decision starts the coding agent; SRE
-cannot assign Copilot itself.
+Review the issue as the on-call engineer would. On GitHub.com choose
+**Assignees** > **Copilot**, target `main`, select **Retailx Checkout Engineer**
+and explicitly select **MAI Code 2** before confirming. SRE cannot assign
+Copilot itself. If the specialist is missing, check that the
+[agent profile](../../../.github/agents/retailx-checkout-engineer.agent.md)
+is on `main` before proceeding. The profile requests MAI Code 2, but do not
+assume the cloud session honors the preference. Check the model picker and
+session evidence during rehearsal; if unavailable, report the model as
+unverified rather than presenting Auto as MAI. See GitHub's
+[agent configuration](https://docs.github.com/en/copilot/reference/custom-agents-configuration)
+and [cloud model selection](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/changing-the-ai-model).
 
 ## 6. Review Copilot's pull request (5 to 15 minutes)
 
@@ -136,7 +150,10 @@ cannot assign Copilot itself.
    merge.
 2. Show new Belgian checkouts returning quickly in the till.
 3. Run `Ready`. After at least five fresh Belgian and Dutch checkouts in the
-   last five minutes, it reports `ready=True`. The alert resolves on its own.
+   last five minutes per country, check for `ready=True`. Separately confirm
+   both countries' post-deployment primary samples in Application Insights
+   carry the issue's change reference and pricing latency is back to baseline.
+   `Ready` alone does not correlate references. The alert resolves on its own.
 4. Close the issue if Copilot's PR did not close it, and summarise the loop:
    one change, detected by Azure Monitor, diagnosed by SRE, fixed by Copilot,
    released by people.

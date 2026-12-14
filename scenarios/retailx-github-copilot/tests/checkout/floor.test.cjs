@@ -13,7 +13,7 @@ function floor(checkout) {
     if (!elements.has(id)) elements.set(id, {
       children: [], classList: { toggle() {} }, setAttribute() {},
       querySelector: key => element(id + key),
-      querySelectorAll: () => [0, 1, 2].map(n => element(id + n))
+      querySelectorAll: key => [0, 1, 2].map(n => element(id + key + n))
     });
     return elements.get(id);
   }
@@ -23,7 +23,8 @@ function floor(checkout) {
     AbortSignal, performance: { now: () => now },
     document, requestAnimationFrame() {},
     $: element, infos: [["NL", "Utrecht", "NL-401"], ["BE", "Antwerp", "BE-102"]],
-    move: () => true, person: () => ({node: {remove() {}}}), lanes: [112, 186, 251],
+    move: (p, x, y) => { p.x = x; p.y = y; return true; },
+    person: () => ({node: {remove() {}}}), lanes: [112, 186, 251],
     fetch: async (url, opts) => {
       const body = JSON.parse(opts.body);
       posts.push({url, body});
@@ -38,10 +39,67 @@ function floor(checkout) {
       await new Promise(resolve => setImmediate(resolve));
     }
   };
-  return {element, posts, tick, hide() { document.hidden = true; onVisibility(); document.hidden = false; }};
+  return {element, posts, tick, store: vm.runInContext("stores[1]", context),
+    hide() { document.hidden = true; onVisibility(); document.hidden = false; }};
 }
 
 const ok = body => ({ok: true, json: () => ({...body, transactionId: "test", priceRoute: "primary"})});
+
+test("a kiosk releases on receipt and excludes queue time from successful round-trips", async () => {
+  const pending = [];
+  const f = floor(body => body.country === "BE"
+    ? new Promise(resolve => pending.push(() => resolve(ok(body)))) : ok(body));
+  f.element("start").onclick();
+  for (let frame = 0; !pending.length && frame < 30; frame++) await f.tick(.1);
+  assert.equal(pending.length, 1);
+  const first = f.store.lane[0].p;
+  await f.tick(2);
+  assert.equal(f.store.timers[0].textContent, "2.00 s");
+  pending[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  await f.tick(.1);
+  assert.equal(f.store.out[0].p, first);
+  assert.equal(f.store.timers[0].textContent, "");
+  assert.equal(f.store.last.textContent, "2.00 s");
+  assert.equal(f.store.average.textContent, "2.00 s");
+  await f.tick(.1);
+  assert.ok(parseFloat(f.store.queueAverage.textContent) > 0);
+  f.element("end").onclick();
+  f.element("start").onclick();
+  assert.equal(f.store.average.textContent, "—");
+  assert.equal(f.store.queueAverage.textContent, "—");
+});
+
+test("a full line drains in FIFO order through every bend without jumping slots", async () => {
+  const pending = [];
+  const f = floor(body => body.country === "BE"
+    ? new Promise(resolve => pending.push(() => resolve(ok(body)))) : ok(body));
+  f.element("start").onclick();
+  await f.tick(20);
+  const line = [...f.store.queue];
+  assert.equal(line.length, 12);
+  for (let i = 1; i < line.length; i++) {
+    const distance = Math.hypot(line[i].x - line[i-1].x, line[i].y - line[i-1].y);
+    assert.ok(distance >= 25 && distance <= 50, "adjacent shoppers stay one step apart across bends");
+  }
+  const waited = line[0].waited;
+  f.element("pause").onclick();
+  await f.tick(3);
+  assert.equal(line[0].waited, waited);
+  f.element("pause").onclick();
+  const dispatched = [];
+  for (let frame = 0; frame < 40 && dispatched.length < line.length; frame++) {
+    pending.splice(0).forEach(resolve => resolve());
+    await new Promise(resolve => setImmediate(resolve));
+    const slots = line.map(p => p.slot);
+    await f.tick(.1);
+    line.forEach((p, i) => assert.ok([slots[i], slots[i] - 1].includes(p.slot)));
+    for (const lane of f.store.lane) {
+      if (lane && line.includes(lane.p) && !dispatched.includes(lane.p)) dispatched.push(lane.p);
+    }
+  }
+  assert.deepEqual(dispatched, line);
+});
 
 test("live run is opt-in, stops on hide and lasts a whole demo until the safety stop", async () => {
   const f = floor(ok);

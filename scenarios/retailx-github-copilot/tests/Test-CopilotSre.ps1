@@ -154,6 +154,9 @@ $spec = Get-CheckoutSreSpec $state
 Assert-True ($spec.investigator.properties.instructions.Contains('scenarios/retailx-github-copilot/infra/checkout/price-routes.json')) 'Wrong repair path.'
 Assert-True ($spec.investigator.properties.tools -cnotcontains 'RunAzCliWriteCommands') 'Azure write tool exposed.'
 $instructions = $spec.investigator.properties.instructions -replace '\s+', ' '
+Assert-True ($instructions -match 'Baseline versus incident.*UTC timeline.*Pricing dependencies.*Diagnosis and alternatives.*Reproduce the analysis.*Engineering handoff.*Validation and recovery' -and
+    $instructions -match 'independently confirm or challenge' -and
+    $instructions -match 'percentile\(successfulMs, 50\)') 'Missing diagnostic report or independent engineering investigation.'
 Assert-True ($instructions -match '(?s)exact PR head.*human reviews and merges.*through the `retailx-copilot-deploy`') 'Human-reviewed, post-merge recovery path missing.'
 Assert-True ($instructions -match 'Do not propose an Azure test deployment before merge') 'Single-environment boundary missing.'
 Assert-True ($instructions -match '(?s)Do not treat an unknown operation.*evidence of recovery' -and
