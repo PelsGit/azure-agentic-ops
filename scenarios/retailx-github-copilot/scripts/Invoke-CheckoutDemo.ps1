@@ -217,6 +217,7 @@ function Invoke-Up {
     if (-not $AlertEmail -or $AlertEmail -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') {
         throw 'Provide -AlertEmail or RETAILTX_ALERT_EMAIL for the alert action group.'
     }
+    Assert-CheckoutInitialRoutes -RoutesPath (Join-Path $repository 'infra\checkout\price-routes.json')
     $account = Invoke-Az @('account', 'show')
     if ($account.user.type -cne 'user') { throw 'A signed-in human presenter is required for deployment.' }
     $credentials = Invoke-Az @('account', 'get-access-token', '--resource', 'https://management.azure.com/')
@@ -227,12 +228,6 @@ function Invoke-Up {
     if (-not (Test-Path -LiteralPath "$keyPath.pub")) {
         & ssh-keygen -q -t ed25519 -N '' -C "retailtx-$EnvironmentName" -f $keyPath
         if ($LASTEXITCODE -ne 0) { throw 'ssh-keygen failed.' }
-    }
-    $routePath = Join-Path $repository 'infra\checkout\price-routes.json'
-    $routes = Get-Content -LiteralPath $routePath -Raw | ConvertFrom-Json -AsHashtable
-    if ($routes.Count -ne 3 -or $routes['PRICE_ROUTE_BE'] -cne 'primary' -or
-        $routes['PRICE_ROUTE_NL'] -cne 'primary' -or $routes['ROUTE_CHANGE_REF'] -cne 'baseline') {
-        throw 'Initial setup requires the declared healthy BE/NL primary baseline.'
     }
     Assert-CheckoutFreshDeploymentHistory
     if (Invoke-Az @('group', 'exists', '--name', $groupName)) {

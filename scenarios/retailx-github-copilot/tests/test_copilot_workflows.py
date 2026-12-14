@@ -128,6 +128,32 @@ def test_declared_routes_are_valid():
 
 
 @pytest.mark.skipif(PWSH is None, reason="pwsh is required")
+@pytest.mark.parametrize(("be", "ref", "valid"), [
+    ("primary", "baseline", True),
+    ("primary", "CHG-3", True),
+    ("legacy", "CHG-3", False),
+    ("primary", "", False),
+    ("primary", "bad reference", False),
+])
+def test_fresh_deployment_requires_healthy_declared_routes(tmp_path, be, ref, valid):
+    route_path = routes(tmp_path / "routes.json", be, ref)
+    helper = SCENARIO / "scripts" / "checkout" / "Checkout.Deployment.ps1"
+    script = tmp_path / "validate.ps1"
+    script.write_text(
+        "param($repository, $helper, $routes)\n"
+        "$ErrorActionPreference = 'Stop'\n"
+        ". $helper\n"
+        "Assert-CheckoutInitialRoutes -RoutesPath $routes\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [PWSH, "-NoProfile", "-File", str(script), str(SCENARIO), str(helper), str(route_path)],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert (result.returncode == 0) is valid, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required")
 @pytest.mark.parametrize(("be", "ref", "foreign", "drift", "ok"), [
     ("primary", "baseline", False, False, True),
     ("legacy", "CHG-1", False, False, True),
