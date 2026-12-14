@@ -32,7 +32,7 @@ function Get-CheckoutOwnedAlert {
         $etag = $null
         $version = 'modified:' + $modified.ToUniversalTime().ToString('o', [Globalization.CultureInfo]::InvariantCulture)
     }
-    $query = 'AppRequests | where TimeGenerated > ago(5m) and Name == "POST /checkout" and Success == true | extend country = tostring(Properties["retail.country"]) | where country in ("BE", "NL") | summarize p95 = percentile(DurationMs, 95), n = count() by country | where n >= 5 and p95 > 1000'
+    $query = 'AppRequests | where TimeGenerated > ago(5m) and Name == "POST /checkout" and Success == true | extend country = tostring(Properties["retail.country"]) | where country in ("BE", "NL") | summarize p50 = percentile(DurationMs, 50), n = count() by country | where n >= 5 and p50 > 1000'
     $properties = $alert['properties']
     if ($alert['id'] -ine $expectedId -or $alert['name'] -cne $expectedName -or
         $alert.tags.ownerToken -cne $State.ownerToken -or $alert.tags.demo -cne 'retailx-github-copilot' -or
@@ -215,6 +215,28 @@ function Complete-CheckoutAlertObservation {
     Save-RetailState $State $statePath
     return [pscustomobject]@{ status = 'EnabledObserved'; alertRuleId = $current.id
         routing = 'SRE configuration verified before submission; actual alert delivery requires live rehearsal.' }
+}
+
+function Invoke-CheckoutUpdateAlert {
+    <#
+    .SYNOPSIS
+    Redeploy only the owned latency alert from the reviewed template; it returns disabled.
+    #>
+    param([Parameter(Mandatory)][hashtable]$State)
+    if ($State['pendingAlertEnable']) { throw 'ObserveAlert must settle the prior alert write; do not replay.' }
+    foreach ($key in @('pendingFrontend', 'pendingSre', 'pendingArcCommand', 'pendingArcBootstrap', 'pendingArcMonitoring',
+            'pendingGroupDelete', 'pendingCleanup', 'activeFault')) {
+        if ($State[$key]) { throw "Cannot update the alert while $key is unsettled." }
+    }
+    if ($State.phase -cne 'ready-pending-telemetry') { throw 'Checkout provisioning is not complete; run PublishFrontend.' }
+    Assert-CheckoutLatencyAlertSettled $State
+    # Only replace the rule while both live routes are primary, so an active incident is never silenced.
+    Assert-CheckoutAlertDependency -State $State
+    Initialize-CheckoutLatencyAlert $State
+    $current = Get-CheckoutOwnedAlert -State $State
+    if ($current.alert.properties.enabled -ne $false) { throw 'Updated alert is unexpectedly enabled; retain state.' }
+    return [pscustomobject]@{ status = 'UpdatedDisabled'; alertRuleId = $current.id
+        next = 'Run EnableAlert, then Ready.' }
 }
 
 function Invoke-CheckoutEnableAlert {

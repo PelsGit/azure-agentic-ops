@@ -116,6 +116,15 @@ $tools = @('<prefix>list_issues', '<prefix>issue_read', '<prefix>issue_write') #
 [GitHub setup checklist](docs/github-setup.md) lists the one-time repository
 settings.
 
+After a merged change to `infra/checkout/latency-alert.bicep`, apply only the
+alert while both live routes are `primary`. It returns disabled, so enable it
+again:
+
+```powershell
+& $demo UpdateAlert -SubscriptionId $sub -EnvironmentName $environment
+& $demo EnableAlert -SubscriptionId $sub -EnvironmentName $environment
+```
+
 ## Teardown
 
 After any incident is resolved:

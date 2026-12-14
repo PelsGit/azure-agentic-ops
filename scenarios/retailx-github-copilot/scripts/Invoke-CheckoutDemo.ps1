@@ -10,7 +10,8 @@ lifecycle never changes price routes: the latency fault
 and its fix are reviewed pull requests to infra/checkout/price-routes.json, applied by the
 environment-gated route deploy workflow.
 .PARAMETER Action
-Preflight, Up, PublishFrontend, RecreateFrontend, Ready, Down, ProbeArc, PrepareArc, ObserveArc, ObserveFrontend, ConfigureSre, VerifySre, ObserveSre, EnableAlert or ObserveAlert.
+Preflight, Up, PublishFrontend, RecreateFrontend, Ready, Down, ProbeArc, PrepareArc, ObserveArc, ObserveFrontend, ConfigureSre, VerifySre, ObserveSre, UpdateAlert, EnableAlert or ObserveAlert.
+UpdateAlert redeploys only the owned latency alert, disabled, while both live routes are primary.
 .PARAMETER Location
 Region for a fresh environment (default swedencentral). Later commands use the saved region.
 An explicit different region is rejected until owned teardown completes.
@@ -28,7 +29,7 @@ ConfigureSre: exact SRE Agent GitHub connector issue tool names.
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
 param(
-    [Parameter(Mandatory, Position = 0)][ValidateSet('Preflight', 'Up', 'PublishFrontend', 'RecreateFrontend', 'Ready', 'Down', 'ProbeArc', 'PrepareArc', 'ObserveArc', 'ObserveFrontend', 'ConfigureSre', 'VerifySre', 'ObserveSre', 'EnableAlert', 'ObserveAlert')][string]$Action,
+    [Parameter(Mandatory, Position = 0)][ValidateSet('Preflight', 'Up', 'PublishFrontend', 'RecreateFrontend', 'Ready', 'Down', 'ProbeArc', 'PrepareArc', 'ObserveArc', 'ObserveFrontend', 'ConfigureSre', 'VerifySre', 'ObserveSre', 'UpdateAlert', 'EnableAlert', 'ObserveAlert')][string]$Action,
     [Parameter(Mandatory)][guid]$SubscriptionId,
     [string]$EnvironmentName = 'checkout01',
     [ValidatePattern('^[a-z][a-z0-9]+$')][string]$Location,
@@ -562,6 +563,12 @@ printf '\ncheckout-arc-probe-ok\n'
         $state = Get-CheckoutState
         if ($PSCmdlet.ShouldProcess($state.outputs.alertRuleId, 'Enable the owned checkout latency alert after fresh verification')) {
             Invoke-CheckoutEnableAlert -State $state
+        }
+    }
+    'UpdateAlert' {
+        $state = Get-CheckoutState
+        if ($PSCmdlet.ShouldProcess($state.outputs.alertRuleId, 'Redeploy the owned latency alert disabled from the reviewed template')) {
+            Invoke-CheckoutUpdateAlert -State $state
         }
     }
     'ObserveAlert' { $state = Get-CheckoutState; Complete-CheckoutAlertObservation -State $state }

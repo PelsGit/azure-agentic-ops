@@ -12,7 +12,7 @@ resource latencyAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview
   tags: tags
   properties: {
     displayName: alertName
-    description: 'Checkout p95 latency above 1 s for a country (n >= 5, 5 minutes).'
+    description: 'Checkout median latency above 1 s for a country (n >= 5, 5 minutes).'
     severity: 2
     enabled: false
     scopes: [workspaceId]
@@ -22,7 +22,7 @@ resource latencyAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview
     criteria: {
       allOf: [
         {
-          query: 'AppRequests | where TimeGenerated > ago(5m) and Name == "POST /checkout" and Success == true | extend country = tostring(Properties["retail.country"]) | where country in ("BE", "NL") | summarize p95 = percentile(DurationMs, 95), n = count() by country | where n >= 5 and p95 > 1000'
+          query: 'AppRequests | where TimeGenerated > ago(5m) and Name == "POST /checkout" and Success == true | extend country = tostring(Properties["retail.country"]) | where country in ("BE", "NL") | summarize p50 = percentile(DurationMs, 50), n = count() by country | where n >= 5 and p50 > 1000'
           timeAggregation: 'Count'
           operator: 'GreaterThan'
           threshold: 0

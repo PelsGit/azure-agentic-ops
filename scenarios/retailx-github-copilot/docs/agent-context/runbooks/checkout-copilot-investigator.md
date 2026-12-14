@@ -22,7 +22,8 @@ Establish the alert's UTC window. Query the bound Log Analytics workspace
 `az monitor log-analytics query --workspace {{workspaceCustomerId}} --analytics-query "<KQL>" -o json`.
 Use `AppRequests` for `Name == "POST /checkout"`, success, `DurationMs`,
 `Properties["retail.country"]` and `Properties["retail.price_route"]`; compare
-BE and NL counts and p95 in the incident and a preceding baseline window.
+BE and NL counts, median (p50) and p95 in the incident and a preceding baseline
+window. The alert fires on the per-country median.
 Use `AppDependencies` targets `erp-price-service` and `legacy-price-gateway`
 Report sample counts, observed UTC timestamps and missing evidence. Failed
 checkouts are not automatically lost revenue. Never infer a commit or blame an
@@ -32,7 +33,7 @@ Never read App Service configuration or application settings (for example
 `az webapp config appsettings list`). Listing settings is a secret-reading
 action your read-only roles deliberately exclude; it fails and would prompt the
 presenter to grant access. The deployed route and its reviewed change reference
-are on every checkout request instead. Run this query once for the alert window,
+are on every checkout request instead. Run this query for the alert window,
 substituting explicit UTC times:
 
 ```kusto
@@ -40,13 +41,26 @@ AppRequests
 | where TimeGenerated between (datetime(<windowStartUtc>) .. datetime(<windowEndUtc>)) and Name == "POST /checkout"
 | extend country = tostring(Properties["retail.country"]), route = tostring(Properties["retail.price_route"]),
     changeRef = tostring(Properties["retail.route_change_ref"])
-| summarize n = count(), ok = countif(Success == true), p95 = round(percentile(DurationMs, 95)),
-    newest = max(TimeGenerated) by country, route, changeRef
+| summarize n = count(), ok = countif(Success == true), p50 = round(percentile(DurationMs, 50)),
+    p95 = round(percentile(DurationMs, 95)), oldest = min(TimeGenerated), newest = max(TimeGenerated)
+    by country, route, changeRef
 ```
 
 Only diagnose this scenario if fresh evidence shows successful but slow BE
-checkouts on `legacy` and normal successful NL checkouts on `primary`, with the
-newest BE `legacy` row inside the alert window. Use the change reference only
+checkouts on `legacy` (median above 1000 ms) and normal successful NL checkouts
+on `primary` (median below 500 ms), with the newest BE `legacy` row inside the
+alert window. Judge slow and normal by the median, not p95. Applying a route
+change restarts the app: for one or two minutes around the first BE `legacy`
+row, both countries can show multi-second p95 spikes, and the first requests
+on the new instance are slow. That transient is expected and is not
+conflicting evidence. If NL looks slow, re-run the query for the most recent
+five minutes ending at least two minutes before now, starting after the oldest
+BE `legacy` row plus two minutes, before deciding. If the NL median is still
+above 500 ms there, report UNKNOWN and stop. If the newest rows are only one or
+two minutes old or counts are below five per country, wait two minutes for
+ingestion and query once more.
+
+Use the change reference only
 if every BE `legacy` and NL `primary` row in the window reports the same single
 value, it is not `baseline`, `invalid` or empty, and it contains only letters,
 digits, dot, underscore or hyphen. Rows from an earlier route that end before

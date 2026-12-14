@@ -93,13 +93,17 @@ and that routes are declared in Git, not changed in the portal.
 ## 3. Show the impact (3 to 5 minutes)
 
 Belgian checkouts now take about two seconds but still succeed; Dutch checkouts
-stay fast. Show this in the till and in Application Insights. The latency alert
-fires after a few minutes of sustained slow Belgian checkouts.
+stay fast. Applying the route restarts the web app, so for a minute or two
+both countries may briefly stall; this is expected and is not the fault. Show
+the steady state in the till and in Application Insights. The latency alert
+fires on the Belgian median after about five minutes of sustained slow
+checkouts; a brief restart spike does not move the median.
 
 ## 4. SRE investigates and opens an issue (5 to 10 minutes)
 
 1. In the SRE Agent portal, open the incident thread created by the alert.
-2. Show the read-only evidence: Belgian versus Dutch p95 and the `legacy`
+2. Show the read-only evidence: Belgian versus Dutch median and p95 latency
+   and the `legacy`
    route and change reference (`CHG-n`) that every checkout reports in
    Application Insights. SRE never reads App Service settings; if it asks for
    extra permissions, reject the request and do not grant access.
