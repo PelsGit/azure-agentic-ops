@@ -84,6 +84,12 @@ def route_table() -> dict[str, str]:
     return routes
 
 
+def route_change_ref() -> str:
+    # Telemetry is the SRE's only evidence for the reviewed change; never emit an unvalidated value.
+    value = os.environ.get("ROUTE_CHANGE_REF", "baseline")
+    return value if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", value) else "invalid"
+
+
 def backend_url(route: str) -> str:
     variable = "PRICE_LEGACY_URL" if route == "legacy" else "PRICE_PRIMARY_URL"
     value = os.environ.get(variable, "")
@@ -114,7 +120,7 @@ logger.info(
     extra={
         "event": "price-route-configuration",
         "routes": json.dumps(route_table()),
-        "changeRef": os.environ.get("ROUTE_CHANGE_REF", "baseline"),
+        "changeRef": route_change_ref(),
     },
 )
 
@@ -186,6 +192,7 @@ def checkout(request: CheckoutRequest, http_request: Request) -> dict:
     span.set_attribute("retail.country", request.country)
     span.set_attribute("retail.store", request.store)
     span.set_attribute("retail.price_route", route)
+    span.set_attribute("retail.route_change_ref", route_change_ref())
     span.set_attribute("retail.channel", request.channel)
     started = time.perf_counter()
     try:

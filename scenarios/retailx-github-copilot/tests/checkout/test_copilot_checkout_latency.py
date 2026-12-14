@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -91,6 +92,34 @@ def test_unknown_route_falls_back_to_primary(monkeypatch):
     sys.modules.pop("checkout_frontend", None)
     frontend = load("checkout_frontend", "app/checkout/frontend/app.py")
     assert frontend.route_table()["BE"] == "primary"
+
+
+def test_checkout_request_span_carries_validated_route_change_ref(price_server, monkeypatch):
+    # The SRE agent reads the change reference from request telemetry, not App Service settings.
+    monkeypatch.delenv("APPLICATIONINSIGHTS_CONNECTION_STRING", raising=False)
+    monkeypatch.setenv("PRICE_PRIMARY_URL", price_server["primary"])
+    monkeypatch.setenv("PRICE_LEGACY_URL", price_server["legacy"])
+    monkeypatch.setenv("PRICE_ROUTE_BE", "legacy")
+    sys.modules.pop("checkout_frontend", None)
+    frontend = load("checkout_frontend", "app/checkout/frontend/app.py")
+
+    class Span:
+        def __init__(self):
+            self.attributes = {}
+
+        def set_attribute(self, key, value):
+            self.attributes[key] = value
+
+    for configured, expected in (("CHG-1", "CHG-1"), ("bad ref; drop", "invalid")):
+        monkeypatch.setenv("ROUTE_CHANGE_REF", configured)
+        span = Span()
+        fake_trace = SimpleNamespace(get_current_span=lambda span=span: span)
+        monkeypatch.setattr(frontend, "trace", fake_trace)
+        response = TestClient(frontend.app).post(
+            "/checkout", json={"country": "BE", "store": "BE-101", "sku": "MILK-1L", "quantity": 1})
+        assert response.status_code == 200
+        assert span.attributes["retail.price_route"] == "legacy"
+        assert span.attributes["retail.route_change_ref"] == expected
 
 
 def test_price_service_failure_reaches_both_countries_without_hiding_web_till(monkeypatch):

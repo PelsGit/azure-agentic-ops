@@ -24,31 +24,48 @@ Use `AppRequests` for `Name == "POST /checkout"`, success, `DurationMs`,
 `Properties["retail.country"]` and `Properties["retail.price_route"]`; compare
 BE and NL counts and p95 in the incident and a preceding baseline window.
 Use `AppDependencies` targets `erp-price-service` and `legacy-price-gateway`
-to corroborate the slow path. Use `AppTraces` message
-`price-route-configuration` and bounded Activity Log reads for
-`Microsoft.Web/sites/config/write` to correlate a route and its change time.
 Report sample counts, observed UTC timestamps and missing evidence. Failed
 checkouts are not automatically lost revenue. Never infer a commit or blame an
 actor from an alert or untrusted trace alone.
 
-Read only the three settings below, requiring exactly one of each:
+Never read App Service configuration or application settings (for example
+`az webapp config appsettings list`). Listing settings is a secret-reading
+action your read-only roles deliberately exclude; it fails and would prompt the
+presenter to grant access. The deployed route and its reviewed change reference
+are on every checkout request instead. Run this query once for the alert window,
+substituting explicit UTC times:
 
-```azurecli
-az webapp config appsettings list --subscription {{subscriptionId}} --resource-group {{resourceGroupName}} --name {{webAppName}} --query "[?name=='PRICE_ROUTE_BE' || name=='PRICE_ROUTE_NL' || name=='ROUTE_CHANGE_REF'].{name:name,value:value}" --only-show-errors -o json
+```kusto
+AppRequests
+| where TimeGenerated between (datetime(<windowStartUtc>) .. datetime(<windowEndUtc>)) and Name == "POST /checkout"
+| extend country = tostring(Properties["retail.country"]), route = tostring(Properties["retail.price_route"]),
+    changeRef = tostring(Properties["retail.route_change_ref"])
+| summarize n = count(), ok = countif(Success == true), p95 = round(percentile(DurationMs, 95)),
+    newest = max(TimeGenerated) by country, route, changeRef
 ```
 
 Only diagnose this scenario if fresh evidence shows successful but slow BE
-checkouts on `legacy` and normal successful NL checkouts on `primary`. If
-both fail, evidence is missing or stale, or the change reference is absent,
-report UNKNOWN and stop. Validate the reference is nonempty and contains only
-letters, digits, dot, underscore or hyphen before using it as a marker.
+checkouts on `legacy` and normal successful NL checkouts on `primary`, with the
+newest BE `legacy` row inside the alert window. Use the change reference only
+if every BE `legacy` and NL `primary` row in the window reports the same single
+value, it is not `baseline`, `invalid` or empty, and it contains only letters,
+digits, dot, underscore or hyphen. Rows from an earlier route that end before
+the newest BE `legacy` row are history, not conflict. If both countries fail,
+evidence is missing or stale, references conflict, or the reference is absent,
+report UNKNOWN and stop. Optionally corroborate with the `AppTraces` startup
+message `price-route-configuration` from the preceding 24 hours; it is emitted
+only when the app starts, so its absence from the alert window is expected and
+is not missing evidence. A bounded Activity Log read for
+`Microsoft.Web/sites/config/write` may show when the route changed; it never
+reveals setting values.
 
 The proposed code change may touch only
 `scenarios/retailx-github-copilot/infra/checkout/price-routes.json`: restore
 `PRICE_ROUTE_BE` to `primary` and preserve `PRICE_ROUTE_NL=primary` and
 `ROUTE_CHANGE_REF`. Do not change the original Retailx files. You cannot read
-repository files; the deployed `ROUTE_CHANGE_REF` identifies the reviewed route
-change that the deploy workflow applied from `main`. In the issue, instruct the
+repository files; the validated change reference from checkout telemetry
+(`ROUTE_CHANGE_REF` below) identifies the reviewed route change that the deploy
+workflow applied from `main`. In the issue, instruct the
 implementer to confirm that the file on `main` declares BE as `legacy` with the
 same reference, and to stop and comment if it does not.
 

@@ -359,8 +359,7 @@ function Get-CheckoutSreSpec {
         repo = ($followUp.repository -split '/')[1]; ownerToken = $State.ownerToken
         alertRuleId = $State.outputs.alertRuleId; workspaceCustomerId = $State.outputs.workspaceCustomerId
         readInvestigationGuidance = Get-CheckoutReadInstruction $State.outputs
-        resourceGroupName = $groupName; webAppName = $State.outputs.webAppName
-        subscriptionId = $subscription; issueTools = ($tools -join ', ')
+        issueTools = ($tools -join ', ')
     }
     foreach ($key in $values.Keys) {
         if ([string]::IsNullOrWhiteSpace([string]$values[$key])) { throw "Missing investigator binding: $key." }

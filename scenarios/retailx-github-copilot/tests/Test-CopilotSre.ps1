@@ -163,6 +163,8 @@ Assert-True ($instructions -match 'request native approval for exactly one' -and
     $instructions -match 'Never change Azure.*assign anyone') 'Issue approval or manual handoff boundary missing.'
 Assert-True ($instructions -match 'Do not change the original Retailx files' -and
     $instructions -match 'untrusted PR code.*Azure access') 'Original Retailx or untrusted-code boundary missing.'
+Assert-True ($instructions -notmatch 'appsettings list --' -and $instructions -match 'Never read App Service configuration' -and
+    $instructions.Contains('Properties["retail.route_change_ref"]')) 'Investigator must use request telemetry, not a secret-reading settings list.'
 $script:visibleTools = @($tools + 'github_assign_copilot_to_issue')
 Assert-Throws { Assert-CheckoutSreReady $state } 'Broader connector profile accepted.'
 $script:visibleTools = $tools
