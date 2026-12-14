@@ -1,12 +1,13 @@
 #Requires -Version 7.2
 <#
 .SYNOPSIS
-Lifecycle for the reviewer-gated identity that applies this scenario's declared checkout routes.
+Lifecycle for the main-only identity that applies this scenario's declared checkout routes.
 .DESCRIPTION
 Mirrors the original Retailx route-deploy identity for one environment. Configure creates an owned
 resource group, a user-assigned managed identity with one federated credential for GitHub environment
-'retailx-copilot-deploy', and that environment with a required human reviewer and a deployment branch
-policy allowing only main. Configure grants no Azure role. Grant creates a custom role limited to
+'retailx-copilot-deploy', and that environment with a deployment branch policy allowing only main and
+no required reviewer: the reviewed merge to main is the demo's release gate. Configure grants no Azure
+role. Grant creates a custom role limited to
 reading and writing web app configuration, assigns it on the scenario checkout web app only, and stores
 the app and group names as environment variables. Check reads everything back. Remove deletes the
 assignment, role definition, owned group and GitHub environment.
@@ -18,8 +19,6 @@ The explicit authorized subscription.
 Scenario checkout environment, for example retailxgh01. Also names the identity's owned group.
 .PARAMETER Repository
 GitHub repository in owner/name form.
-.PARAMETER Reviewer
-GitHub login that must approve each deployment. Defaults to the authenticated gh user.
 .PARAMETER Location
 Azure region of the checkout environment and the identity group.
 .PARAMETER RetentionDays
@@ -37,7 +36,6 @@ param(
     [Parameter(Mandatory)][guid]$SubscriptionId,
     [Parameter(Mandatory)][string]$EnvironmentName,
     [ValidatePattern('^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$')][string]$Repository = 'PelsGit/azure-agentic-ops',
-    [ValidatePattern('^[A-Za-z0-9-]{1,39}$')][string]$Reviewer,
     [ValidatePattern('^[a-z][a-z0-9]{1,39}$')][string]$Location = 'swedencentral',
     [ValidateRange(1, 90)][int]$RetentionDays = 30
 )
@@ -110,9 +108,8 @@ function Read-State {
 }
 
 function Get-EnvironmentDefinition {
-    <# Required reviewer plus a custom branch policy; the branch itself is added separately. #>
-    param([Parameter(Mandatory)][long]$ReviewerId)
-    return @{ reviewers = @(@{ type = 'User'; id = $ReviewerId }); prevent_self_review = $false
+    <# No required reviewer (an empty list clears an existing one) plus a custom branch policy; the branch is added separately. #>
+    return @{ reviewers = @(); wait_timer = 0
         deployment_branch_policy = @{ protected_branches = $false; custom_branch_policies = $true } }
 }
 
@@ -138,8 +135,6 @@ function Invoke-Configure {
     $ownerToken = if ($state) { $state.ownerToken } else { [guid]::NewGuid().ToString() }
     $subject = Get-OidcSubject
     $tenantId = (Invoke-Az @('account', 'show')).tenantId
-    $login = if ($Reviewer) { $Reviewer } else { Invoke-GitHub @('api', 'user', '--jq', '.login') }
-    $reviewerId = [long](Invoke-GitHub @('api', "users/$login", '--jq', '.id'))
     $group = Get-OwnedGroup -OwnerToken $ownerToken
     if (-not $group -and $state) { throw "State exists but $groupName is missing. Run Remove before reconfiguring." }
 
@@ -175,8 +170,8 @@ function Invoke-Configure {
         Save-RetailState -Path $statePath -State $state
     }
 
-    if ($PSCmdlet.ShouldProcess("$Repository environment $gitHubEnvironment", 'Create gated environment and set identity secrets')) {
-        $body = Get-EnvironmentDefinition -ReviewerId $reviewerId | ConvertTo-Json -Depth 5 -Compress
+    if ($PSCmdlet.ShouldProcess("$Repository environment $gitHubEnvironment", 'Create main-only environment and set identity secrets')) {
+        $body = Get-EnvironmentDefinition | ConvertTo-Json -Depth 5 -Compress
         $null = Invoke-GitHub @('api', '--method', 'PUT', "repos/$Repository/environments/$gitHubEnvironment", '--input', '-') -InputText $body
         $policies = Invoke-GitHub @('api', "repos/$Repository/environments/$gitHubEnvironment/deployment-branch-policies") | ConvertFrom-Json
         if (-not ($policies.branch_policies | Where-Object { $_.name -ceq $deployBranch -and $_.type -ceq 'branch' })) {
@@ -187,8 +182,7 @@ function Invoke-Configure {
         foreach ($name in $secretNames) {
             $null = Invoke-GitHub @('secret', 'set', $name, '--repo', $Repository, '--env', $gitHubEnvironment) -InputText $values[$name]
         }
-        $state.reviewer = $login
-        Save-RetailState -Path $statePath -State $state
+        if ($state.ContainsKey('reviewer')) { $state.Remove('reviewer'); Save-RetailState -Path $statePath -State $state }
     }
 }
 
@@ -278,7 +272,7 @@ function Invoke-Check {
         EnvironmentVariables    = -not ($variableNames | Where-Object { $_ -notin $variables })
         RoleActionsExact        = ($roleActual -ceq (($roleActions | Sort-Object) -join ','))
         RoleAssignments         = @($roles | ForEach-Object { "$($_.role) @ $($_.scope)" })
-        DeployVerified          = 'Run the Retailx GitHub Copilot route deploy workflow in Check mode and approve; readback does not prove token exchange.'
+        DeployVerified          = 'Run the Retailx GitHub Copilot route deploy workflow in Check mode; readback does not prove token exchange.'
     }
 }
 

@@ -311,7 +311,7 @@ module latencyAlert 'latency-alert.bicep' = if (!deferLatencyAlert) {
   }
 }
 
-// ---------- SRE Agent (Review mode; issue handoff requires human approval) ----------
+// ---------- SRE Agent (Review mode; Azure writes denied; humans assign Copilot and merge) ----------
 resource sreIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = if (!alertsOnly) {
   name: 'id-${stem}-sre'
   location: location

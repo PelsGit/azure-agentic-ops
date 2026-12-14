@@ -148,19 +148,20 @@ Assert-True ($script:writes -eq 3) 'Expected exactly three configuration writes.
 $verified = Assert-CheckoutSreReady $state
 Assert-True ($verified.Ready -eq $true -and $verified.AlertRuleId -ceq $alertId) 'Fresh verification failed.'
 $policy = $script:store['/api/v2/agent/settings/global'].permissions
-Assert-True ($policy.allow.Count -eq 0 -and $policy.ask.Count -eq 3 -and
-    'RunAzCliWriteCommands' -cin $policy.deny) 'Unsafe policy.'
+Assert-True ($policy.ask.Count -eq 0 -and $policy.allow.Count -eq 3 -and
+    'RunAzCliWriteCommands' -cin $policy.deny -and 'RunAzCliWriteCommands' -cnotin $policy.allow) 'Unsafe policy.'
 $spec = Get-CheckoutSreSpec $state
 Assert-True ($spec.investigator.properties.instructions.Contains('scenarios/retailx-github-copilot/infra/checkout/price-routes.json')) 'Wrong repair path.'
 Assert-True ($spec.investigator.properties.tools -cnotcontains 'RunAzCliWriteCommands') 'Azure write tool exposed.'
 $instructions = $spec.investigator.properties.instructions -replace '\s+', ' '
-Assert-True ($instructions -match '(?s)exact PR head.*human reviews and merges.*approve the `retailx-copilot-deploy`') 'Human-reviewed, post-merge recovery path missing.'
+Assert-True ($instructions -match '(?s)exact PR head.*human reviews and merges.*through the `retailx-copilot-deploy`') 'Human-reviewed, post-merge recovery path missing.'
 Assert-True ($instructions -match 'Do not propose an Azure test deployment before merge') 'Single-environment boundary missing.'
 Assert-True ($instructions -match '(?s)Do not treat an unknown operation.*evidence of recovery' -and
     $instructions -match 'same-fault' -and $instructions -match 'do not replay') 'Recovery outcome or no-replay guidance missing.'
-Assert-True ($instructions -match 'request native approval for exactly one' -and
+Assert-True ($instructions -match 'call `issue_write` exactly once with `method=create`' -and
+    $instructions -match 'do not ask the presenter for approval' -and
     $instructions -match 'manually assign Copilot' -and
-    $instructions -match 'Never change Azure.*assign anyone') 'Issue approval or manual handoff boundary missing.'
+    $instructions -match 'Never change Azure.*assign anyone') 'Issue creation or manual handoff boundary missing.'
 Assert-True ($instructions -match 'Do not change the original Retailx files' -and
     $instructions -match 'untrusted PR code.*Azure access') 'Original Retailx or untrusted-code boundary missing.'
 Assert-True ($instructions -notmatch 'appsettings list --' -and $instructions -match 'Never read App Service configuration' -and

@@ -11,26 +11,26 @@ The demo shows a GitHub-driven incident loop in one environment:
 
 ```mermaid
 flowchart LR
-  F[Fault PR: BE to legacy] -->|human merge| D1[Gated deploy]
+  F[Fault PR: BE to legacy] -->|human merge| D1[Deploy from main]
   D1 --> A[Latency alert]
   A --> S[SRE investigates]
-  S -->|native approval| I[Unassigned issue]
+  S -->|creates| I[Unassigned issue]
   I -->|human assigns| C[Copilot fix PR]
-  C -->|human review and merge| D2[Gated deploy]
+  C -->|human review and merge| D2[Deploy from main]
   D2 --> R[Ready: recovery evidence]
 ```
 
 1. A presenter dispatches the fault workflow. It opens a reviewed pull request
    that changes only the Belgian route in
    [`infra/checkout/price-routes.json`](infra/checkout/price-routes.json).
-2. After a human merges it, the deploy workflow waits for approval of the
-   `retailx-copilot-deploy` environment and applies the routes.
+2. After a human merges it, the deploy workflow applies the routes through the
+   `retailx-copilot-deploy` environment without a further approval.
 3. Belgian checkouts slow down; Dutch checkouts stay fast. The alert triggers
-   the SRE Agent, which investigates read-only and, after native approval,
-   creates one **unassigned** issue.
+   the SRE Agent, which investigates read-only and creates one **unassigned**
+   issue without an approval card.
 4. A human reviews the issue and **manually assigns Copilot**. Copilot opens a
    pull request restoring the Belgian route. CI validates the transition.
-5. A human reviews and merges it, approves the deploy and runs `Ready` to prove
+5. A human reviews and merges it; the deploy runs and `Ready` proves
    recovery with fresh Belgian and Dutch checkout evidence.
 
 Setup ends healthy; only the presenter injects the fault, and only through a

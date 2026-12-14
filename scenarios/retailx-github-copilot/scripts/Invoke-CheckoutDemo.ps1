@@ -346,11 +346,11 @@ function Invoke-Ready {
     $routes = if ($health -and $health.StatusCode -eq 200) { ($health.Content | ConvertFrom-Json).routes } else { $null }
     if ($health -and -not $routes) { $blockers.Add("Checkout front end health returned HTTP $($health.StatusCode).") }
     elseif ($routes -and ($routes.BE -cne 'primary' -or $routes.NL -cne 'primary')) {
-        $blockers.Add("The running app reports BE=$($routes.BE), NL=$($routes.NL). Restore primary through a human-reviewed fix PR to price-routes.json and the approved route deploy.")
+        $blockers.Add("The running app reports BE=$($routes.BE), NL=$($routes.NL). Restore primary through a human-reviewed fix PR to price-routes.json and its route deploy.")
     }
     $settings = Get-CheckoutRouteSettings $state
     if ($settings['PRICE_ROUTE_BE'] -cne 'primary' -or $settings['PRICE_ROUTE_NL'] -cne 'primary') {
-        $blockers.Add('ARM app settings are not both primary; merge the reviewed route fix and approve the route deploy.')
+        $blockers.Add('ARM app settings are not both primary; merge the reviewed route fix and let the route deploy finish.')
     }
     $service = $null
     if ($state.schemaVersion -eq 2 -and $state.enableArc) {

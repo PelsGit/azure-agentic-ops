@@ -15,12 +15,14 @@ Retailx deployment, state, GitHub environment, branch, identity or resource.
 - Routes change only in
   `scenarios/retailx-github-copilot/infra/checkout/price-routes.json`. CI
   validates the exact Fault or Fix transition. Only a push to `main` (after a
-  human-reviewed merge) and approval of the `retailx-copilot-deploy`
-  environment apply routes to Azure. Never run PR code with Azure access.
-- SRE investigates read-only and creates one unassigned GitHub issue after
-  native human approval. It must not repair Azure, assign Copilot, or create
+  human-reviewed merge) applies routes to Azure, through the main-only
+  `retailx-copilot-deploy` environment without a required reviewer. Never run
+  PR code with Azure access.
+- SRE investigates read-only and creates one unassigned GitHub issue without
+  an approval card; Azure writes stay denied. It must not repair Azure, assign Copilot, or create
   or merge PRs. A human reviews the issue and manually assigns Copilot, then
-  reviews and merges Copilot's pull request.
+  reviews and merges Copilot's pull request. These are the demo's only human
+  gates besides merging the fault PR.
 - Use scenario-specific workflows (`retailx-github-copilot-*.yml`), labels and
   identities. Do not touch Retailx's `demo/checkout` branch or baseline tags.
 - Do not commit credentials, live identifiers, customer data or operational
