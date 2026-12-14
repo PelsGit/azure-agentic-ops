@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const source = readFileSync(join(__dirname, "../../app/checkout/frontend/static/floor.js"), "utf8");
 
 // Drive the actual presenter controller with a deterministic clock and no network or renderer.
-function floor(live, checkout) {
+function floor(checkout) {
   const elements = new Map(), posts = [];
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
@@ -20,8 +20,8 @@ function floor(live, checkout) {
   let now = 0, onVisibility;
   const document = { hidden: false, addEventListener: (_, fn) => { onVisibility = fn; } };
   const context = vm.createContext({
-    URLSearchParams, AbortSignal, performance: { now: () => now },
-    document, location: {search: live ? "?mode=live" : ""}, requestAnimationFrame() {},
+    AbortSignal, performance: { now: () => now },
+    document, requestAnimationFrame() {},
     $: element, infos: [["NL", "Utrecht", "NL-401"], ["BE", "Antwerp", "BE-102"]],
     move: () => true, person: () => ({node: {remove() {}}}), lanes: [112, 186, 251],
     fetch: async (url, opts) => {
@@ -41,21 +41,8 @@ function floor(live, checkout) {
   return {element, posts, tick, hide() { document.hidden = true; onVisibility(); document.hidden = false; }};
 }
 
-test("rehearsal queues only Belgium and drains the original backlog without HTTP", async () => {
-  const f = floor(false);
-  await f.tick(15);
-  f.element("fault").onclick();
-  await f.tick(30);
-  assert.ok(+f.element("BE[data-wait]").textContent >= 3);
-  assert.equal(f.element("NL[data-wait]").textContent, "0");
-  f.element("fault").onclick();
-  await f.tick(60);
-  assert.equal(f.element("BE[data-wait]").textContent, "0");
-  assert.equal(f.posts.length, 0);
-});
-
 test("live run is opt-in, stops on hide, respects budget and cannot restart after ending", async () => {
-  const f = floor(true, body => ({ok: true, json: () => ({...body, transactionId: "test", priceRoute: "primary"})}));
+  const f = floor(body => ({ok: true, json: () => ({...body, transactionId: "test", priceRoute: "primary"})}));
   await f.tick(3);
   assert.equal(f.posts.length, 0);
   f.element("start").onclick();
@@ -76,7 +63,7 @@ test("live run is opt-in, stops on hide, respects budget and cannot restart afte
 });
 
 test("unobserved checkout is not replayed or shown as a successful sale", async () => {
-  const f = floor(true, () => { throw new Error("transport timeout"); });
+  const f = floor(() => { throw new Error("transport timeout"); });
   f.element("start").onclick();
   await f.tick(20);
   assert.equal(f.posts.length, 2);

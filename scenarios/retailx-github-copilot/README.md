@@ -36,10 +36,10 @@ flowchart LR
 Setup ends healthy; only the presenter injects the fault, and only through a
 pull request.
 
-Open **Store floor** from the basket till for an isometric comparison of
-Utrecht and Antwerp. `/floor` is a no-traffic rehearsal; `/floor?mode=live`
-uses the existing checkout service only after the presenter selects **Start live run**.
-See the [presenter guide](docs/presenter-guide.md#miniature-markets) for limits and recovery.
+The site opens on the **Store floor** (`/`), an isometric comparison of Utrecht
+and Antwerp. It sends real checkouts only after the presenter selects
+**Start live run**; it has no simulated slowdown, so slow checkouts appear only
+when the fault is merged. The basket till is at `/till`. See the [presenter guide](docs/presenter-guide.md#miniature-markets) for limits and recovery.
 
 ## Prepare the estate
 
