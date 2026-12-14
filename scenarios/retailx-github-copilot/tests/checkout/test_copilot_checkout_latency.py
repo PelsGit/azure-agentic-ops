@@ -127,7 +127,7 @@ def test_web_till_page_and_channel(price_server, monkeypatch):
     assert client.get("/api/config").json()["connectionString"] is None
     monkeypatch.setenv("APPLICATIONINSIGHTS_CONNECTION_STRING", "InstrumentationKey=test")
 
-    pages = (("/", "text/html"), ("/till.js", "text/javascript"), ("/till.css", "text/css"),
+    pages = (("/", "text/html"), ("/till", "text/html"), ("/till.js", "text/javascript"), ("/till.css", "text/css"),
              ("/floor", "text/html"), ("/floor.js", "text/javascript"),
              ("/floor-scene.js", "text/javascript"), ("/floor.css", "text/css"))
     for path, media in pages:
@@ -135,6 +135,7 @@ def test_web_till_page_and_channel(price_server, monkeypatch):
         assert response.status_code == 200 and response.headers["content-type"].startswith(media)
         assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
         assert response.headers["x-content-type-options"] == "nosniff"
+    assert 'id="start"' in client.get("/").text and 'id="pay"' in client.get("/till").text
     assert client.get("/api/config").json()["connectionString"].startswith("InstrumentationKey=")
 
     def post(**fields) -> int:

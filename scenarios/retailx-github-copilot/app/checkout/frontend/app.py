@@ -27,7 +27,7 @@ ROUTES = ("primary", "legacy")
 SERVICES = {"primary": "erp-price-service", "legacy": "legacy-price-gateway"}
 BACKEND_TIMEOUT_SECONDS = 5.0
 STATIC = Path(__file__).resolve().parent / "static"
-PAGES = {"/": ("index.html", "text/html"), "/till.css": ("till.css", "text/css"),
+PAGES = {"/": ("floor.html", "text/html"), "/till": ("index.html", "text/html"), "/till.css": ("till.css", "text/css"),
          "/till.js": ("till.js", "text/javascript")}
 PAGES.update({f"/{name}": (name, media) for name, media in (
     ("floor.css", "text/css"),
@@ -131,8 +131,13 @@ def page(path: str) -> FileResponse:
 
 
 @app.get("/", include_in_schema=False)
-def till_page() -> FileResponse:
+def floor_page() -> FileResponse:
     return page("/")
+
+
+@app.get("/till", include_in_schema=False)
+def till_page() -> FileResponse:
+    return page("/till")
 
 
 @app.get("/till.css", include_in_schema=False)
