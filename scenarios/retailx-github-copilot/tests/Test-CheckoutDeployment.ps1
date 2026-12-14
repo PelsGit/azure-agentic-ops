@@ -542,7 +542,8 @@ foreach ($pending in @($true, @{}, 'unknown')) {
             'An unsettled frontend journal must block both publication paths before reads, archive creation or state writes.'
     }
 }
-foreach ($journal in @(@{ pendingFrontend = $true }, @{ pendingFrontend = @{} }, @{ pendingSre = @{ id = 'x' } })) {
+foreach ($journal in @(@{ pendingFrontend = @{} }, @{ pendingSre = @{ id = 'x' } },
+        @{ pendingFrontend = $true; pendingArcCommand = @{ id = 'x' } })) {
     $state = $journal
     $before = $state | ConvertTo-Json -Depth 20 -Compress
     $failure = $null
@@ -552,6 +553,12 @@ foreach ($journal in @(@{ pendingFrontend = $true }, @{ pendingFrontend = @{} },
         ($state | ConvertTo-Json -Depth 20 -Compress) -ceq $before) `
         'Down must block an unsettled journal without requests or journal changes.'
 }
+$state = @{ pendingFrontend = $true; activeFault = 'BE' }
+$failure = $null
+try { Invoke-Down 3>$null } catch { $failure = $_ }
+Assert-Test ($failure.Exception.Message -like '*fault is active*' -and $script:releaseRequests -eq 0 -and
+    $script:legacyWrites -eq 0 -and $state.pendingFrontend -eq $true) `
+    'A well-formed pending upload alone must not block cleanup, because deleting the owned app retires it.'
 function Test-Path { param([string]$LiteralPath) return $LiteralPath -ceq $statePath }
 $state = @{ pendingFrontend = $true; phase = 'deployed' }
 $before = $state | ConvertTo-Json -Depth 20 -Compress

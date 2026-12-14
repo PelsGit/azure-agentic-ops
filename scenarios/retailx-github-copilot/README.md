@@ -72,6 +72,12 @@ If frontend publication is unsettled, run `ObserveFrontend`. Do not rerun
 `Up` or `PublishFrontend`, overwrite the retained ZIP, or edit the journal.
 A successful later deployment or a healthy site does not establish the
 original upload's outcome; unresolved cases require reviewed reconciliation.
+Because such an upload can only affect the owned web app, `Down` may delete
+the environment while it is unsettled; redeploy under a new environment name.
+
+The demo subscription may deallocate the price-backend VM overnight. Before
+rehearsing, start the owned VM, wait for Arc to report `Connected`, allow
+fresh checkout traffic, and then run `Ready`.
 
 Create the GitHub deployment identity and environment:
 

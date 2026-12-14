@@ -426,9 +426,12 @@ function Invoke-Down {
     $state = Get-CheckoutState
     if ($state['pendingSre'] -or $state['pendingArcCommand'] -or $state['pendingArcBootstrap'] -or
         $state['pendingArcMonitoring'] -or $state['pendingAlertEnable'] -or
-        ($null -ne $state['pendingFrontend'] -and
-            ($state['pendingFrontend'] -isnot [bool] -or $state['pendingFrontend']))) {
+        ($null -ne $state['pendingFrontend'] -and $state['pendingFrontend'] -isnot [bool])) {
         throw 'An operation has an unknown or pending outcome. Observe and reconcile it before cleanup; retain state.'
+    }
+    # An unconfirmed upload can only change the owned web app, which this cleanup deletes with its group.
+    if ($state['pendingFrontend']) {
+        Write-Warning 'Frontend publication is unsettled; deleting the owned web app retires that upload.'
     }
     if ($state['activeFault']) { throw 'A fault is active or unsettled; reconcile it before cleanup.' }
     if (-not $PSCmdlet.ShouldProcess($groupName, 'Delete the checkout demo environment')) { return }
