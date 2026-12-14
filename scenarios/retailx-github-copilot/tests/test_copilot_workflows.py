@@ -105,23 +105,27 @@ def test_ci_transition_step(tmp_path, before, after, invalid_base, valid):
     assert (result.returncode == 0) is valid, result.stdout + result.stderr
 
 
-def test_baseline_routes_are_healthy():
-    routes = json.loads((ROOT / ROUTES).read_text(encoding="utf-8"))
-    assert routes == {
-        "PRICE_ROUTE_BE": "primary",
-        "PRICE_ROUTE_NL": "primary",
-        "ROUTE_CHANGE_REF": "baseline",
-    }
+@pytest.mark.skipif(PWSH is None, reason="pwsh is required")
+def test_declared_routes_are_valid():
+    result = subprocess.run(
+        [PWSH, "-NoProfile", "-File", str(SYNC), "Validate",
+         "-RoutesPath", str(ROOT / ROUTES)],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.skipif(PWSH is None, reason="pwsh is required")
-@pytest.mark.parametrize(("foreign", "drift", "ok"), [
-    (False, False, True),
-    (True, False, False),
-    (False, True, False),
+@pytest.mark.parametrize(("be", "ref", "foreign", "drift", "ok"), [
+    ("primary", "baseline", False, False, True),
+    ("legacy", "CHG-1", False, False, True),
+    ("primary", "CHG-1", False, False, True),
+    ("primary", "baseline", True, False, False),
+    ("primary", "baseline", False, True, False),
+    ("legacy", "CHG-1", False, True, False),
 ])
 def test_route_check_uses_scoped_site_read_without_publishing_credentials(
-    tmp_path, foreign, drift, ok
+    tmp_path, be, ref, foreign, drift, ok
 ):
     source = SYNC.read_text(encoding="utf-8")
     marker = (
@@ -148,21 +152,24 @@ function Invoke-RetailAzure {
     if (($Arguments[0..3] -join ' ') -cne 'webapp config appsettings list') {
         throw 'Unexpected Azure request.'
     }
-    $be = if ($env:DRIFT -eq '1') { 'legacy' } else { 'primary' }
-    return @(@{ name = 'PRICE_ROUTE_BE'; value = $be },
+    return @(@{ name = 'PRICE_ROUTE_BE'; value = $env:LIVE_BE },
         @{ name = 'PRICE_ROUTE_NL'; value = 'primary' },
-        @{ name = 'ROUTE_CHANGE_REF'; value = 'baseline' })
+        @{ name = 'ROUTE_CHANGE_REF'; value = $env:LIVE_REF })
 }
 """
     script = tmp_path / "sync.ps1"
     script.write_text(source.replace(marker, mock), encoding="utf-8")
+    declared = routes(tmp_path / "routes.json", be, ref)
+    live_be = ("legacy" if be == "primary" else "primary") if drift else be
     result = subprocess.run(
         [PWSH, "-NoProfile", "-File", str(script), "Check",
          "-SubscriptionId", "00000000-0000-0000-0000-000000000001",
          "-ResourceGroup", "rg-retailxgh-checkout-demo01-swedencentral",
          "-WebAppName", "app-rxgh-checkout-demo01-abcdef",
-         "-RoutesPath", str(ROOT / ROUTES)],
-        env=os.environ | {"FOREIGN": str(int(foreign)), "DRIFT": str(int(drift))},
+         "-RoutesPath", str(declared)],
+        env=os.environ | {
+            "FOREIGN": str(int(foreign)), "LIVE_BE": live_be, "LIVE_REF": ref,
+        },
         capture_output=True, text=True, timeout=30, check=False,
     )
     assert (result.returncode == 0) is ok, result.stdout + result.stderr
