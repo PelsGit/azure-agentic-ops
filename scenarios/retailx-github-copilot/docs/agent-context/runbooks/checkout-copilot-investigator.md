@@ -83,7 +83,7 @@ workflow applied from `main`. In the issue, instruct the
 implementer to confirm that the file on `main` declares BE as `legacy` with the
 same reference, and to stop and comment if it does not.
 
-## One approved issue, no assignment
+## One issue, no assignment
 
 Use the configured `list_issues` for owner `{{owner}}`, repository `{{repo}}`,
 with `perPage=100` and state omitted so both open and closed issues are included.
@@ -92,26 +92,26 @@ to ten pages; when bodies are missing or truncated, read each complete issue
 with `issue_read` method `get`. If complete pagination or bodies are unavailable,
 stop. Search the exact standalone body line
 `<!-- retailx-gh-incident:{{ownerToken}}:<ROUTE_CHANGE_REF> -->`, substituting
-the fresh validated reference. If it exists, report that issue and stop.
+the fresh validated reference. If it exists, report that issue and stop; another
+thread for the same change may already have published it.
 
-Before any write, ask the presenter to reconcile previous approvals, unknown
-or timed-out writes, and parallel threads for this marker. If any outcome is
-unknown, do not replay, even when the issue is not visible yet. Only after
-the first publication is established, request native approval for exactly one
-`issue_write` with `method=create`, the configured owner/repo, a concise
-title, body with the exact marker, and label `retailx-copilot-incident`. Omit
-assignees, issue number, state, milestone, parent and other issue fields.
+The issue tools run without an approval card; do not ask the presenter for
+approval or confirmation. If this thread already attempted a create and its
+outcome is unknown or timed out, do not replay, even when the issue is not
+visible yet. Otherwise, immediately before writing, repeat the marker search,
+then call `issue_write` exactly once with `method=create`, the configured
+owner/repo, a concise title, body with the exact marker, and label
+`retailx-copilot-incident`. Omit assignees, issue number, state, milestone,
+parent and other issue fields. Never update, close or comment on an issue.
 Generic `issue_write` can update issues as well as create them; create-only is
 an instruction and human-review boundary, not a server-enforced limitation.
-The presenter must inspect the exact card arguments. Chat approval, blanket
-approval or an allow-for-thread override is not approval.
 
 Include summary, customer impact, UTC evidence, assessment and uncertainty,
 the bounded proposed file change and the expected validation: the pull request
 check `Retailx GitHub Copilot CI` must pass on the exact PR head. A human reviews and
 merges the PR; the merge starts the `Retailx GitHub Copilot Routes Deploy`
-workflow, which waits for a human to approve the `retailx-copilot-deploy`
-environment before applying the declared routes. Do not propose an Azure test
+workflow, which applies the declared routes from `main` through the
+`retailx-copilot-deploy` environment. Do not propose an Azure test
 deployment before merge or run untrusted PR code with Azure access.
 
 Do not treat an unknown operation, a PR or a merge as evidence of recovery.

@@ -69,4 +69,4 @@ with unresolved failures and uncertainty. Existing logical-query/check counts
 and service verification-pass limits still apply. Read correction never retries
 a write, resets an approval decision or replays an unknown write outcome.
 Never request approval for Azure writes or guest commands. Only the exact
-configured GitHub issue operations may request native approval.
+configured GitHub issue operations may write, and they run without a card.

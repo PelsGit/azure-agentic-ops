@@ -78,8 +78,9 @@ function Assert-CheckoutAlertsOnlyIsolation {
 function Get-CheckoutApprovalPolicy {
     param([Parameter(Mandatory)][string[]]$IssueTools)
     Assert-CheckoutIssueTools $IssueTools
-    return @{ permissions = @{ allow = @()
-        ask = @($IssueTools)
+    # Demo handoff: the issue tools run without a card; the human gate is assigning Copilot and merging its PR.
+    return @{ permissions = @{ allow = @($IssueTools)
+        ask = @()
         deny = @('RunAzCliWriteCommands', 'RunAzCliReadCommands(*run-command*)',
             'RunInTerminal', 'RunShellCommand', 'ExecutePythonCode') } }
 }
@@ -369,7 +370,7 @@ function Get-CheckoutSreSpec {
     return @{
         investigator = @{ name = $customAgentName; properties = @{
                 instructions = $instruction.Replace("`r`n", "`n")
-                handoffDescription = 'Investigate the owned checkout latency alert; request approval for one unassigned issue and stop for human review.'
+                handoffDescription = 'Investigate the owned checkout latency alert; create one unassigned issue and stop for human review.'
                 handoffs = @(); enableVanillaMode = $true; tools = @(Get-CheckoutReadTools); mcpTools = $tools
             } }
         plan = @{ name = $customAgentName; type = 'IncidentFilter'; properties = @{

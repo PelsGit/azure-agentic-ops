@@ -12,9 +12,10 @@ Select only `list_issues`, `issue_read` and `issue_write` from that connector.
 Discover and supply their exact common-prefix tool names. Confirm their
 deployed schemas support complete pagination, full issue reads, and unassigned
 `issue_write` method `create`; the script checks the selected names, not schema
-semantics or credential validity. Generic `issue_write` also supports updates:
-the native approval card and investigator instructions are the create-only
-boundary, not a server-enforced restriction.
+semantics or credential validity. `ConfigureSre` puts these three tools on the
+global allow list, so they run without an approval card. Generic `issue_write`
+also supports updates: the investigator instructions and the PAT's single
+repository scope are the boundary, not a server-enforced create-only restriction.
 
 From the owning checkout, after replacing placeholders:
 
@@ -45,8 +46,7 @@ The platform's default Monitoring Contributor assignment is accepted only at
 the owned subscription, as in the Orderflow scenario; any other write-capable
 role or scope blocks configuration and verification.
 
-SRE may request native approval for one unassigned issue. The human inspects
-the tool, `method=create`, repository, label and body on the card; chat assent
-is not approval. After publication the human reviews the issue and manually
-assigns Copilot. Settle pending cards and any unknown publication before retrying
-or retiring the connector. Revoke the dedicated PAT after all operations settle.
+SRE creates one unassigned issue without an approval card. Azure writes,
+shell and Python tools stay on the deny list. After publication the human
+reviews the issue and manually assigns Copilot; that assignment is the handoff.
+Settle any unknown publication before retrying or retiring the connector. Revoke the dedicated PAT after all operations settle.
