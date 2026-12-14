@@ -509,8 +509,131 @@ $observation = Get-CheckoutFrontendObservation -State $state
 Assert-Test ($observation.status -ceq 'NoPendingFrontend' -and $script:frontendCalls.Count -eq $callsBefore -and
     $script:legacyWrites -eq 0) 'No pending publish requires no Azure request or state write.'
 
+$stateDirectory = Join-Path ([IO.Path]::GetTempPath()) "rxgh-recreate-$([guid]::NewGuid().ToString('N'))"
+$null = New-Item -ItemType Directory -Path $stateDirectory
+$appId = "$base/providers/Microsoft.Web/sites/app-rxgh-checkout-demo01-abc123"
+function New-RecreateState {
+    return @{
+        schemaVersion = 2; scenario = 'retailx-github-copilot'; environmentName = $EnvironmentName
+        subscriptionId = $subscription; resourceGroupName = $groupName; ownerToken = 'synthetic-owner'
+        phase = 'deployed'; pendingFrontend = $true
+        outputs = @{ resourceGroupId = $base; webAppName = 'app-rxgh-checkout-demo01-abc123' }
+    }
+}
+function Reset-Recreate {
+    $script:site = @{ id = $appId; tags = $appTags.Clone() }
+    $script:records = @{}
+    $script:recreateCalls = @()
+    $script:saved = @()
+    $script:deleteFailures = 0
+}
+function Save-RetailState { param($State, $Path) $script:saved += , ($State | ConvertTo-Json -Depth 20 -Compress) }
+function Invoke-Az {
+    param([string[]]$Arguments, [int]$TimeoutSeconds)
+    $script:recreateCalls += ($Arguments[0..2] -join ' ')
+    switch ($Arguments[0..2] -join ' ') {
+        'group show --name' { return @{ name = $groupName; tags = $tags } }
+        'webapp show --resource-group' { if (-not $script:site) { throw 'Synthetic missing site.' }; return $script:site }
+        'webapp list --resource-group' { return @($script:site | Where-Object { $_ }) }
+        'webapp delete --resource-group' {
+            Assert-Test ($script:saved.Count -ge 1 -and $state.ContainsKey('pendingFrontendRecreate') -and
+                $Arguments -contains '--keep-empty-plan') 'The recreation must be journaled before deleting only the site.'
+            if ($script:deleteFailures-- -gt 0) { throw 'Synthetic delete timeout.' }
+            $script:site = $null
+        }
+        'deployment group list' {
+            $name = ([regex]::Match($Arguments[-1], "name=='([^']+)'")).Groups[1].Value
+            return @($script:records[$name] | Where-Object { $_ })
+        }
+        'deployment group create' {
+            $name = $Arguments[[array]::IndexOf($Arguments, '--name') + 1]
+            $file = $Arguments[[array]::IndexOf($Arguments, '--parameters') + 1].TrimStart('@')
+            $values = (Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable).parameters
+            Assert-Test ($Arguments[[array]::IndexOf($Arguments, '--template-file') + 1] -like '*infra\checkout\frontend-site.bicep' -and
+                $values.name.value -ceq $state.outputs.webAppName -and $values.planName.value -ceq 'asp-retailxgh-checkout-demo01' -and
+                $values.vnetName.value -ceq 'vnet-retailxgh-checkout-demo01-cloud' -and
+                $values.tags.value.ownerToken -ceq 'synthetic-owner' -and $values.tags.value.component -ceq 'checkout-web') `
+                'The replacement must reuse the original name, plan, subnet and ownership tags.'
+            $script:records[$name] = 'Succeeded'
+            $script:site = @{ id = $appId; tags = $values.tags.value }
+        }
+        default { throw "Unexpected recreation request: $($Arguments -join ' ')" }
+    }
+}
+$approve = { param($operation) $true }
+
+Reset-Recreate
+$state = New-RecreateState
+$result = Invoke-CheckoutFrontendRecreate -State $state -ShouldProcess $approve
+Assert-Test ($result.status -ceq 'Recreated' -and $state.pendingFrontend -eq $false -and
+    -not $state.ContainsKey('pendingFrontendRecreate') -and $script:saved.Count -eq 2 -and
+    @($script:recreateCalls | Where-Object { $_ -ceq 'webapp delete --resource-group' }).Count -eq 1 -and
+    @($script:recreateCalls | Where-Object { $_ -ceq 'deployment group create' }).Count -eq 1 -and
+    @(Get-ChildItem -LiteralPath $stateDirectory).Count -eq 0) `
+    'RecreateFrontend must replace only the site once, settle the upload and remove its parameter file.'
+
+Reset-Recreate
+$state = New-RecreateState
+$result = Invoke-CheckoutFrontendRecreate -State $state -ShouldProcess { param($operation) $false }
+Assert-Test ($null -eq $result -and $script:saved.Count -eq 0 -and $script:site -and
+    $script:recreateCalls -notcontains 'webapp delete --resource-group') 'Declined recreation must not write or delete.'
+
+foreach ($case in @(@{ pendingFrontend = $false }, @{ activeFault = 'BE' }, @{ pendingSre = @{ id = 'x' } }, @{ phase = 'deleting' })) {
+    Reset-Recreate
+    $state = New-RecreateState
+    foreach ($key in $case.Keys) { $state[$key] = $case[$key] }
+    $failure = $null
+    try { $null = Invoke-CheckoutFrontendRecreate -State $state -ShouldProcess $approve } catch { $failure = $_ }
+    Assert-Test ($null -ne $failure -and $script:recreateCalls.Count -eq 0 -and $script:saved.Count -eq 0) `
+        'Recreation must refuse unsettled operations, faults or a settled upload before any request.'
+}
+
+Reset-Recreate
+$script:site.tags.ownerToken = 'someone-else'
+$state = New-RecreateState
+$failure = $null
+try { $null = Invoke-CheckoutFrontendRecreate -State $state -ShouldProcess $approve } catch { $failure = $_ }
+Assert-Test ($failure.Exception.Message -like '*ownership*' -and $script:saved.Count -eq 0 -and
+    $script:recreateCalls -notcontains 'webapp delete --resource-group') 'A foreign site must never be deleted.'
+
+Reset-Recreate
+$script:deleteFailures = 1
+$state = New-RecreateState
+$failure = $null
+try { $null = Invoke-CheckoutFrontendRecreate -State $state -ShouldProcess $approve } catch { $failure = $_ }
+Assert-Test ($failure.Exception.Message -like '*delete timeout*' -and $state.pendingFrontendRecreate.deploymentName -cmatch
+    '^rxgh-frontend-demo01-\d{14}$' -and $state.pendingFrontend -eq $true -and $script:site) `
+    'An interrupted delete must keep the journal and the pending upload.'
+Assert-CheckoutFrontendSettled @{ pendingFrontend = $false } -ErrorAction Stop
+$failure = $null
+try { Assert-CheckoutFrontendSettled @{ pendingFrontend = $false; pendingFrontendRecreate = @{} } } catch { $failure = $_ }
+Assert-Test ($failure.Exception.Message -like '*recreation is in progress*') 'Publishing must wait for an in-progress recreation.'
+$result = Invoke-CheckoutFrontendRecreate -State $state -ShouldProcess $approve
+Assert-Test ($result.status -ceq 'Recreated' -and -not $state.ContainsKey('pendingFrontendRecreate') -and
+    @($script:recreateCalls | Where-Object { $_ -ceq 'deployment group create' }).Count -eq 1) `
+    'A rerun must finish the journaled recreation without a second replacement.'
+
+Reset-Recreate
+$state = New-RecreateState
+$state.pendingFrontendRecreate = @{ tags = $appTags.Clone(); deploymentName = 'rxgh-frontend-demo01-20261214080000' }
+$script:records['rxgh-frontend-demo01-20261214080000'] = 'Running'
+$script:site = $null
+$failure = $null
+try { $null = Invoke-CheckoutFrontendRecreate -State $state -ShouldProcess $approve } catch { $failure = $_ }
+Assert-Test ($failure.Exception.Message -like '*still running*' -and $state.ContainsKey('pendingFrontendRecreate') -and
+    $script:recreateCalls -notcontains 'deployment group create' -and $script:recreateCalls -notcontains 'webapp delete --resource-group') `
+    'A running replacement must be observed, not resubmitted.'
+$script:records['rxgh-frontend-demo01-20261214080000'] = 'Succeeded'
+$script:site = @{ id = $appId; tags = $appTags.Clone() }
+$result = Invoke-CheckoutFrontendRecreate -State $state -ShouldProcess $approve
+Assert-Test ($result.status -ceq 'Recreated' -and $script:recreateCalls -notcontains 'webapp delete --resource-group' -and
+    $script:recreateCalls -notcontains 'deployment group create') 'A succeeded replacement must settle without new writes to Azure.'
+Remove-Item -LiteralPath $stateDirectory -Recurse -Force
+$script:legacyWrites = 0
+function Save-RetailState { param($State, $Path) $script:legacyWrites++ }
+
 . (Join-Path $repository 'scripts\checkout\Checkout.Faults.ps1')
-foreach ($name in @('Invoke-Up', 'Invoke-Down', 'Invoke-Ready')) {
+foreach ($name in @('Invoke-Up', 'Invoke-Down', 'Invoke-Ready', 'Invoke-PublishFrontend', 'Publish-Frontend')) {
     $definition = $parsed.Find({ param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name
         }, $true)
@@ -518,12 +641,32 @@ foreach ($name in @('Invoke-Up', 'Invoke-Down', 'Invoke-Ready')) {
 }
 function Get-CheckoutState { return $state }
 $script:releaseRequests = 0
+$script:archiveRequests = 0
+function Compress-Archive { $script:archiveRequests++ }
 function Invoke-Az {
     param([string[]]$Arguments)
     $script:releaseRequests++
     throw 'Unexpected Azure request.'
 }
-foreach ($journal in @(@{ pendingFrontend = $true }, @{ pendingFrontend = @{} }, @{ pendingSre = @{ id = 'x' } })) {
+foreach ($settled in @($null, $false)) {
+    Assert-CheckoutFrontendSettled @{ pendingFrontend = $settled }
+    Assert-Test ($script:releaseRequests -eq 0 -and $script:archiveRequests -eq 0 -and $script:legacyWrites -eq 0) `
+        'An absent or settled frontend journal must not block publication or perform any work.'
+}
+foreach ($pending in @($true, @{}, 'unknown')) {
+    $state = @{ pendingFrontend = $pending; phase = 'deployed' }
+    $before = $state | ConvertTo-Json -Depth 20 -Compress
+    foreach ($action in @({ Invoke-PublishFrontend }, { Publish-Frontend $state })) {
+        $failure = $null
+        try { & $action } catch { $failure = $_ }
+        Assert-Test ($null -ne $failure -and $failure.Exception.Message -like '*do not replay the upload*' -and
+            $script:releaseRequests -eq 0 -and $script:archiveRequests -eq 0 -and $script:legacyWrites -eq 0 -and
+            ($state | ConvertTo-Json -Depth 20 -Compress) -ceq $before) `
+            'An unsettled frontend journal must block both publication paths before reads, archive creation or state writes.'
+    }
+}
+foreach ($journal in @(@{ pendingFrontend = @{} }, @{ pendingSre = @{ id = 'x' } },
+        @{ pendingFrontend = $true; pendingArcCommand = @{ id = 'x' } }, @{ pendingFrontendRecreate = @{ id = 'x' } })) {
     $state = $journal
     $before = $state | ConvertTo-Json -Depth 20 -Compress
     $failure = $null
@@ -533,6 +676,12 @@ foreach ($journal in @(@{ pendingFrontend = $true }, @{ pendingFrontend = @{} },
         ($state | ConvertTo-Json -Depth 20 -Compress) -ceq $before) `
         'Down must block an unsettled journal without requests or journal changes.'
 }
+$state = @{ pendingFrontend = $true; activeFault = 'BE' }
+$failure = $null
+try { Invoke-Down 3>$null } catch { $failure = $_ }
+Assert-Test ($failure.Exception.Message -like '*fault is active*' -and $script:releaseRequests -eq 0 -and
+    $script:legacyWrites -eq 0 -and $state.pendingFrontend -eq $true) `
+    'A well-formed pending upload alone must not block cleanup, because deleting the owned app retires it.'
 function Test-Path { param([string]$LiteralPath) return $LiteralPath -ceq $statePath }
 $state = @{ pendingFrontend = $true; phase = 'deployed' }
 $before = $state | ConvertTo-Json -Depth 20 -Compress
@@ -572,6 +721,10 @@ foreach ($pending in @($true, @{}, $false)) {
     Assert-Test ($ready.ready -eq $settled -and ($settled -or $ready.blockers -like '*Frontend publication is unsettled*') -and
         $script:legacyWrites -eq 0 -and ($state | ConvertTo-Json -Depth 20 -Compress) -ceq $before) `
         'Only a settled frontend journal with healthy primary evidence is ready; Ready never writes state.'
+    if (-not $settled) {
+        Assert-Test ($ready.blockers -like '*ObserveFrontend*' -and $ready.blockers -notlike '*run PublishFrontend*') `
+            'Readiness must direct unresolved uploads to observation rather than replay.'
+    }
 }
 function Invoke-WebRequest {
     return @{ StatusCode = 200; Content = '{"routes":{"BE":"legacy","NL":"primary"}}' }

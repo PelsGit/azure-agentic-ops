@@ -205,36 +205,16 @@ resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
 }
 
 // Declared per-country price routes; scripts/Sync-CheckoutRoutes.ps1 applies the same file.
-var priceRoutes = loadJsonContent('price-routes.json')
-
-resource web 'Microsoft.Web/sites@2024-04-01' = {
-  name: 'app-rxgh-checkout-${environmentName}-${suffix}'
-  location: location
-  tags: union(cloudTags, { component: 'checkout-web' })
-  kind: 'app,linux'
-  properties: {
-    serverFarmId: plan.id
-    httpsOnly: true
-    virtualNetworkSubnetId: '${cloudVnet.id}/subnets/app'
-    siteConfig: {
-      linuxFxVersion: 'PYTHON|3.12'
-      appCommandLine: 'gunicorn --workers 2 --threads 1 --worker-class uvicorn.workers.UvicornWorker --timeout 60 --bind 0.0.0.0:8000 app:app'
-      alwaysOn: true
-      ftpsState: 'Disabled'
-      minTlsVersion: '1.2'
-      vnetRouteAllEnabled: false
-      healthCheckPath: '/health'
-      appSettings: [
-        { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsights.properties.ConnectionString }
-        { name: 'OTEL_SERVICE_NAME', value: 'checkout-web' }
-        { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'true' }
-        { name: 'PRICE_PRIMARY_URL', value: 'http://${backendIp}:8080' }
-        { name: 'PRICE_LEGACY_URL', value: 'http://${backendIp}:8081' }
-        { name: 'PRICE_ROUTE_BE', value: priceRoutes.PRICE_ROUTE_BE }
-        { name: 'PRICE_ROUTE_NL', value: priceRoutes.PRICE_ROUTE_NL }
-        { name: 'ROUTE_CHANGE_REF', value: priceRoutes.ROUTE_CHANGE_REF }
-      ]
-    }
+module web 'frontend-site.bicep' = {
+  name: 'checkout-frontend-site'
+  params: {
+    name: 'app-rxgh-checkout-${environmentName}-${suffix}'
+    location: location
+    tags: union(cloudTags, { component: 'checkout-web' })
+    planName: plan.name
+    vnetName: cloudVnet.name
+    appInsightsName: appInsights.name
+    backendIp: backendIp
   }
   dependsOn: [cloudToDc, dcToCloudPeering]
 }
@@ -258,7 +238,7 @@ resource nic 'Microsoft.Network/networkInterfaces@2024-05-01' = {
   }
 }
 
-var posConfig = string({ checkoutUrl: 'https://${web.properties.defaultHostName}', intervalSeconds: posIntervalSeconds })
+var posConfig = string({ checkoutUrl: 'https://${web.outputs.defaultHostName}', intervalSeconds: posIntervalSeconds })
 var arcScript = enableArc
   ? replace(replace(replace(replace(replace(replace(replace(replace(
       loadTextContent('../../scripts/checkout/bootstrap-arc.sh'),
@@ -394,8 +374,8 @@ resource sreAdmin 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!al
   }
 }
 
-output webAppName string = web.name
-output webAppUrl string = 'https://${web.properties.defaultHostName}'
+output webAppName string = web.outputs.name
+output webAppUrl string = 'https://${web.outputs.defaultHostName}'
 output appInsightsId string = appInsights.id
 output appInsightsName string = appInsights.name
 output workspaceId string = workspace.id

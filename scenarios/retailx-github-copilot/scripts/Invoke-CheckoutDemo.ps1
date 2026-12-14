@@ -3,13 +3,14 @@
 .SYNOPSIS
 Lifecycle for the independent Retailx GitHub Copilot checkout scenario.
 .DESCRIPTION
-Up deploys the isolated checkout and publishes its front end; PublishFrontend republishes it
-idempotently. SRE configuration is a separate explicit operation. EnableAlert requires fresh
-telemetry and a verified SRE profile. This lifecycle never changes price routes: the latency fault
+Up deploys the isolated checkout and publishes its front end; PublishFrontend publishes it
+only when no earlier frontend publication is unsettled. SRE configuration is a separate
+explicit operation. EnableAlert requires fresh telemetry and a verified SRE profile. This
+lifecycle never changes price routes: the latency fault
 and its fix are reviewed pull requests to infra/checkout/price-routes.json, applied by the
 environment-gated route deploy workflow.
 .PARAMETER Action
-Preflight, Up, PublishFrontend, Ready, Down, ProbeArc, PrepareArc, ObserveArc, ObserveFrontend, ConfigureSre, VerifySre, ObserveSre, EnableAlert or ObserveAlert.
+Preflight, Up, PublishFrontend, RecreateFrontend, Ready, Down, ProbeArc, PrepareArc, ObserveArc, ObserveFrontend, ConfigureSre, VerifySre, ObserveSre, EnableAlert or ObserveAlert.
 .PARAMETER Location
 Region for a fresh environment (default swedencentral). Later commands use the saved region.
 An explicit different region is rejected until owned teardown completes.
@@ -27,7 +28,7 @@ ConfigureSre: exact SRE Agent GitHub connector issue tool names.
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
 param(
-    [Parameter(Mandatory, Position = 0)][ValidateSet('Preflight', 'Up', 'PublishFrontend', 'Ready', 'Down', 'ProbeArc', 'PrepareArc', 'ObserveArc', 'ObserveFrontend', 'ConfigureSre', 'VerifySre', 'ObserveSre', 'EnableAlert', 'ObserveAlert')][string]$Action,
+    [Parameter(Mandatory, Position = 0)][ValidateSet('Preflight', 'Up', 'PublishFrontend', 'RecreateFrontend', 'Ready', 'Down', 'ProbeArc', 'PrepareArc', 'ObserveArc', 'ObserveFrontend', 'ConfigureSre', 'VerifySre', 'ObserveSre', 'EnableAlert', 'ObserveAlert')][string]$Action,
     [Parameter(Mandatory)][guid]$SubscriptionId,
     [string]$EnvironmentName = 'checkout01',
     [ValidatePattern('^[a-z][a-z0-9]+$')][string]$Location,
@@ -174,6 +175,7 @@ function Invoke-SreRequest {
 
 function Publish-Frontend {
     param([Parameter(Mandatory)][hashtable]$State)
+    Assert-CheckoutFrontendSettled -State $State
     $package = Join-Path $stateDirectory 'checkout-frontend.zip'
     $sources = @('app.py', 'requirements.txt', 'static') | ForEach-Object { Join-Path $repository "app\checkout\frontend\$_" }
     Compress-Archive -Path $sources -DestinationPath $package -Force
@@ -328,7 +330,7 @@ function Invoke-Ready {
     $blockers = [Collections.Generic.List[string]]::new()
     if ($null -ne $state['pendingFrontend'] -and
         ($state['pendingFrontend'] -isnot [bool] -or $state['pendingFrontend'])) {
-        $blockers.Add('Frontend publication is unsettled; run PublishFrontend (idempotent republish).')
+        $blockers.Add('Frontend publication is unsettled; run ObserveFrontend and retain the original journal and ZIP. Do not replay the upload.')
     }
 
     $health = $null
@@ -397,8 +399,8 @@ function Invoke-Ready {
 }
 
 function Invoke-PublishFrontend {
-    <# Idempotent republish of the same front-end ZIP, as the original Retailx lifecycle does. #>
     $state = Get-CheckoutState
+    Assert-CheckoutFrontendSettled -State $state
     if ($state.phase -cnotin @('deployed', 'ready-pending-telemetry')) { throw "Unexpected phase '$($state.phase)'; run Up first." }
     $group = Invoke-Az @('group', 'show', '--name', $groupName)
     if ($group.tags.managedBy -cne 'invoke-retailxgh-checkout' -or $group.tags.demo -cne 'retailx-github-copilot' -or
@@ -411,7 +413,7 @@ function Invoke-PublishFrontend {
         try { $routes = (Invoke-RestMethod -Uri "$($state.outputs.webAppUrl)/health" -TimeoutSec 20).routes }
         catch { Start-Sleep -Seconds 15 }
     } while (-not $routes -and [DateTimeOffset]::UtcNow -lt $deadline)
-    if (-not $routes) { throw 'Front end published but /health did not answer; rerun PublishFrontend.' }
+    if (-not $routes) { throw 'Front end published but /health did not answer; inspect the deployment and health without replaying the upload.' }
     $state = Get-CheckoutState
     $state.phase = 'ready-pending-telemetry'
     $state.updatedAt = [DateTimeOffset]::UtcNow.ToString('o')
@@ -423,10 +425,13 @@ function Invoke-PublishFrontend {
 function Invoke-Down {
     $state = Get-CheckoutState
     if ($state['pendingSre'] -or $state['pendingArcCommand'] -or $state['pendingArcBootstrap'] -or
-        $state['pendingArcMonitoring'] -or $state['pendingAlertEnable'] -or
-        ($null -ne $state['pendingFrontend'] -and
-            ($state['pendingFrontend'] -isnot [bool] -or $state['pendingFrontend']))) {
+        $state['pendingArcMonitoring'] -or $state['pendingAlertEnable'] -or $state['pendingFrontendRecreate'] -or
+        ($null -ne $state['pendingFrontend'] -and $state['pendingFrontend'] -isnot [bool])) {
         throw 'An operation has an unknown or pending outcome. Observe and reconcile it before cleanup; retain state.'
+    }
+    # An unconfirmed upload can only change the owned web app, which this cleanup deletes with its group.
+    if ($state['pendingFrontend']) {
+        Write-Warning 'Frontend publication is unsettled; deleting the owned web app retires that upload.'
     }
     if ($state['activeFault']) { throw 'A fault is active or unsettled; reconcile it before cleanup.' }
     if (-not $PSCmdlet.ShouldProcess($groupName, 'Delete the checkout demo environment')) { return }
@@ -499,6 +504,13 @@ switch ($Action) {
     'Up' { Invoke-Up }
     'Ready' { Invoke-Ready }
     'PublishFrontend' { Invoke-PublishFrontend }
+    'RecreateFrontend' {
+        $lifecycle = $PSCmdlet
+        $target = $groupName
+        Invoke-CheckoutFrontendRecreate -State (Get-CheckoutState) -ShouldProcess {
+            param($operation) $lifecycle.ShouldProcess($target, $operation)
+        }.GetNewClosure()
+    }
     'PrepareArc' { Invoke-PrepareArc }
     'Down' { Invoke-Down }
     'ProbeArc' {

@@ -68,6 +68,24 @@ never resubmit. `Up` records ownership under the repository-root
 `.azure/retailx-github-copilot/<environment>/`; preserve this ignored
 directory until verified cleanup.
 
+If frontend publication is unsettled, run `ObserveFrontend`. Do not rerun
+`Up` or `PublishFrontend`, overwrite the retained ZIP, or edit the journal.
+A successful later deployment or a healthy site does not establish the
+original upload's outcome. To retire it without rebuilding the estate, run
+`RecreateFrontend`: it deletes only the owned web app (and with it the
+upload's deployment storage) and redeploys it from
+`infra/checkout/frontend-site.bicep` with the same name, URL, plan, subnet,
+settings and tags. The SRE Agent and its connector, Arc host, alerts,
+workbook and GitHub variables are kept. If it stops, run it again to observe
+and finish; it never replaces a site twice. Then run `PublishFrontend`, and
+rerun the deploy identity's `Grant` and `Check`, because its role is scoped
+to the site. As a last resort, `Down` may delete the environment while the
+upload is unsettled; redeploy under a new environment name.
+
+The demo subscription may deallocate the price-backend VM overnight. Before
+rehearsing, start the owned VM, wait for Arc to report `Connected`, allow
+fresh checkout traffic, and then run `Ready`.
+
 Create the GitHub deployment identity and environment:
 
 ```powershell
