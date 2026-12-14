@@ -127,6 +127,23 @@ function Get-CheckoutAlertSample {
     return $rows
 }
 
+function ConvertTo-CheckoutUtcTimestamp {
+    param($Value, [ref]$Result)
+    # ConvertFrom-Json yields UTC DateTime values; strings must not depend on the presenter's locale.
+    if ($Value -is [DateTimeOffset]) { $Result.Value = $Value; return $true }
+    if ($Value -is [DateTime]) {
+        if ($Value.Kind -ne [DateTimeKind]::Utc) { return $false }
+        $Result.Value = [DateTimeOffset]::new($Value)
+        return $true
+    }
+    if ($Value -isnot [string]) { return $false }
+    $parsed = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse($Value, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) { return $false }
+    $Result.Value = $parsed
+    return $true
+}
+
 function Wait-CheckoutAlertSample {
     param([Parameter(Mandatory)][hashtable]$State, [Parameter(Mandatory)][DateTimeOffset]$After, [switch]$Immediate)
     $limit = if ($Immediate) { 1 } else { 17 }
@@ -146,7 +163,7 @@ function Wait-CheckoutAlertSample {
                 -not [int]::TryParse([string]$row.primaryCount, [ref]$primary) -or
                 -not [double]::TryParse([string]$row.p95, [Globalization.NumberStyles]::Float,
                     [Globalization.CultureInfo]::InvariantCulture, [ref]$p95) -or
-                -not [DateTimeOffset]::TryParse([string]$row.newest, [ref]$newest) -or
+                -not (ConvertTo-CheckoutUtcTimestamp $row.newest ([ref]$newest)) -or
                 $count -le 0 -or $successes -ne $count -or $primary -ne $count -or
                 [double]::IsNaN($p95) -or [double]::IsInfinity($p95) -or $p95 -lt 0 -or $p95 -ge 500 -or
                 $newest -le $After -or $newest -lt [DateTimeOffset]::UtcNow.AddMinutes(-3) -or

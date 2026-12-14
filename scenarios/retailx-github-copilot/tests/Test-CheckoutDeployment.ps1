@@ -275,9 +275,10 @@ function Invoke-TokenRequest {
         $successes = if ($script:sampleMode -ceq 'failed') { 4 } else { $count }
         $primary = if ($script:sampleMode -ceq 'wrong-route') { 4 } else { $count }
         $p95 = if ($script:sampleMode -ceq 'slow') { 501 } else { 100 }
+        $newestValue = if ($script:sampleMode -ceq 'json-datetime') { $newest.UtcDateTime } else { $newest.ToString('o') }
         $result = @{ tables = @(@{ columns = @($columns); rows = @(
-            , @('BE', $p95, $count, $successes, $primary, $newest.ToString('o'))
-            , @('NL', 100, $count, $count, $count, $newest.ToString('o'))
+            , @('BE', $p95, $count, $successes, $primary, $newestValue)
+            , @('NL', 100, $count, $count, $count, $newestValue)
         ) }) }
         if ($script:sampleMode -ceq 'partial') { $result.error = @{ code = 'PartialError' } }
         return $result
@@ -329,6 +330,16 @@ Reset-AlertTest
 $result = Invoke-CheckoutEnableAlert -State $state
 Assert-Test ($result.status -ceq 'EnabledObserved' -and $script:patches -eq 1 -and $script:sreChecks -eq 2 -and
     -not $state['pendingAlertEnable']) 'Fresh verified evidence must result in one observed enablement.'
+
+$culture = [Globalization.CultureInfo]::CurrentCulture
+try {
+    [Globalization.CultureInfo]::CurrentCulture = [Globalization.CultureInfo]::new('nl-NL')
+    Reset-AlertTest
+    $script:sampleMode = 'json-datetime'
+    $result = Invoke-CheckoutEnableAlert -State $state
+    Assert-Test ($result.status -ceq 'EnabledObserved' -and $script:patches -eq 1) `
+        'JSON-parsed UTC timestamps must validate under a non-US presenter locale.'
+} finally { [Globalization.CultureInfo]::CurrentCulture = $culture }
 
 
 Reset-AlertTest
