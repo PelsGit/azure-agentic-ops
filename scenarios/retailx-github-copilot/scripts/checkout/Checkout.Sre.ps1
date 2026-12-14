@@ -120,6 +120,14 @@ function Set-CheckoutApprovalPolicy {
     Invoke-CheckoutSreWrite -State $State -Connection $Connection -Path '/api/v2/agent/settings/global' -Payload $settings -IfMatch $etag
 }
 
+function Test-CheckoutSreMessageUnsettled {
+    param($Message)
+    ($Message['approval'] -and $Message.approval.status -cnotin @('Approved', 'Rejected', 'Expired')) -or
+    ($Message['azCliExecution'] -and $Message.azCliExecution.status -cnotin @('Completed', 'Failed') -and
+        -not ($Message.azCliExecution.status -ceq 'Cancelled' -and
+            ($Message.azCliExecution['completedTimestamp'] -as [DateTimeOffset])))
+}
+
 function Assert-CheckoutIncidentsSettled {
     param([Parameter(Mandatory)][hashtable]$State,
         [hashtable]$Connection,
@@ -154,10 +162,7 @@ function Assert-CheckoutIncidentsSettled {
         $threadId = [guid]::Parse($incident.threadId).ToString()
         $thread = Invoke-SreRequest $Connection GET "/api/v1/threads/$threadId/messages"
         if ($thread.state -cne 'Idle' -or -not $thread.ContainsKey('value') -or
-            @($thread.value | Where-Object { $_['approval'] -and
-                $_.approval.status -cnotin @('Approved', 'Rejected', 'Expired') }).Count -or
-            @($thread.value | Where-Object { $_['azCliExecution'] -and
-                $_.azCliExecution.status -cnotin @('Completed', 'Failed') }).Count) {
+            @($thread.value | Where-Object { Test-CheckoutSreMessageUnsettled $_ }).Count) {
             throw 'SRE is investigating or has an unsettled action. Deny pending cards and wait before reset/reuse.'
         }
     }
@@ -334,12 +339,9 @@ function Assert-CheckoutSreIdle {
         $id = ([guid]$thread.id).ToString()
         $messages = Invoke-SreRequest $Connection GET "/api/v1/threads/$id/messages"
         if ($messages.state -cne 'Idle' -or $messages.value -isnot [System.Collections.IList] -or
-            @($messages.value | Where-Object {
-                ($_['approval'] -and $_.approval.status -cnotin @('Approved', 'Rejected', 'Expired')) -or
-                ($_['azCliExecution'] -and $_.azCliExecution.status -cnotin @('Completed', 'Failed') -and
-                    -not ($_.azCliExecution.status -ceq 'Cancelled' -and
-                        ($_.azCliExecution['completedTimestamp'] -as [DateTimeOffset])))
-            }).Count) { throw 'An SRE thread or approval is unsettled.' }
+            @($messages.value | Where-Object { Test-CheckoutSreMessageUnsettled $_ }).Count) {
+            throw 'An SRE thread or approval is unsettled.'
+        }
         $permissions = Invoke-SreRequest $Connection GET "/api/v2/threads/$id/permissions"
         if ($permissions -isnot [System.Collections.IDictionary] -or -not $permissions.Contains('allow') -or
             @($permissions.allow).Count) { throw 'Unsafe or unavailable thread permission overrides.' }
