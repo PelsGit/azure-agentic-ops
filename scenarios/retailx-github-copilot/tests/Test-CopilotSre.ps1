@@ -213,4 +213,31 @@ Assert-True ($state.pendingSre -and $script:writes -eq 1) 'Unobserved operation 
 $script:store['/api/v2/agent/settings/global'] = $observedValue
 $observed = Complete-CheckoutSreObservation $state
 Assert-True ($observed.status -ceq 'Observed' -and -not $state.pendingSre -and $script:writes -eq 1) 'Observation replayed or failed to settle.'
+
+$incidentGuid = '55555555-5555-5555-5555-555555555555'
+$incidentThread = '77777777-7777-7777-7777-777777777777'
+$alertInstance = "/subscriptions/$subscription/providers/Microsoft.AlertsManagement/alerts/$incidentGuid"
+$state.createdAtUtc = '2026-01-01T00:00:00Z'
+function Invoke-TokenRequest {
+    param($Resource, $Uri)
+    return @{ value = @(@{ id = $alertInstance; properties = @{ essentials = @{ targetResource = $state.outputs.workspaceId
+                        alertRule = $alertId; startDateTime = '2026-01-02T00:00:00Z'; monitorCondition = 'Resolved' } } }) }
+}
+function Invoke-SreRequest {
+    param($Connection, $Method, $Path, $Body, [switch]$AllowMissing, [switch]$RawResponse, $IfMatch)
+    if ($Path -clike '/api/v2/incidentManagement/incidents*') {
+        return @{ id = $incidentGuid; alertId = $alertInstance; targetResourceId = $state.outputs.workspaceId
+            alertRuleResourceId = $alertId; threadId = $incidentThread }
+    }
+    if ($Path -ceq "/api/v1/threads/$incidentThread/messages") { return $script:threadMessages }
+    throw "Unexpected SRE call $Path."
+}
+$incidentExecution = @{ status = 'Cancelled'; completedTimestamp = '2026-01-02T00:05:00Z' }
+$script:threadMessages = @{ state = 'Idle'; value = @(@{ azCliExecution = $incidentExecution }) }
+Assert-CheckoutIncidentsSettled $state -Connection @{}
+$incidentExecution.Remove('completedTimestamp')
+Assert-Throws { Assert-CheckoutIncidentsSettled $state -Connection @{} } 'Unconfirmed incident cancellation accepted.' 'SRE is investigating or has an unsettled action. Deny pending cards and wait before reset/reuse.'
+$incidentExecution.completedTimestamp = '2026-01-02T00:05:00Z'
+$script:threadMessages.value += @{ approval = @{ status = 'Pending' } }
+Assert-Throws { Assert-CheckoutIncidentsSettled $state -Connection @{} } 'Pending incident approval accepted.' 'SRE is investigating or has an unsettled action. Deny pending cards and wait before reset/reuse.'
 Write-Output 'Copilot SRE tests passed.'
