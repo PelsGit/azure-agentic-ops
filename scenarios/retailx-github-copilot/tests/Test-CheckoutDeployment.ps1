@@ -231,6 +231,7 @@ function Reset-AlertTest {
     $script:foreignApp = $false
     $script:sampleMode = 'healthy'
     $script:etag = '"v1"'
+    $script:modified = '2026-12-12T20:31:13.333037Z'
     $script:alert = @{
         id = $state.outputs.alertRuleId; name = $state.outputs.alertRuleName; tags = $tags
         properties = @{
@@ -286,12 +287,13 @@ function Invoke-TokenRequest {
     if ($Uri -like "*$($state.outputs.alertRuleId)*") {
         if ($Method -ceq 'PATCH') {
             $script:patches++
-            Assert-Test ($script:savedPending -and $state.pendingAlertEnable.etag -ceq '"v1"' -and
-                $IfMatch -ceq '"v1"' -and $Body.properties.enabled -eq $true -and $Body.properties.Count -eq 1) `
+            Assert-Test ($script:savedPending -and $state.pendingAlertEnable.version -and
+                $IfMatch -ceq [string]$state.pendingAlertEnable.etag -and $Body.properties.enabled -eq $true -and $Body.properties.Count -eq 1) `
                 'Exactly one conditional enable PATCH must follow the durable journal.'
             if ($script:patchTimeout) { throw [TimeoutException]::new('Synthetic uncertain write.') }
             $script:alert.properties.enabled = $true
-            $script:etag = '"v2"'
+            if ($script:etag) { $script:etag = '"v2"' }
+            if ($script:modified) { $script:modified = '2026-12-14T09:30:00.1234567Z' }
             if ($RawResponse) {
                 $echo = if ($script:invalidReceipt) { [guid]::NewGuid().ToString() } else { $ClientRequestId.ToString() }
                 return @{ StatusCode = 200; Content = ($script:alert | ConvertTo-Json -Depth 20 -Compress)
@@ -301,7 +303,9 @@ function Invoke-TokenRequest {
             return @{}
         }
         if (-not $RawResponse -or $Method -cne 'GET') { throw 'Unexpected alert request.' }
-        return @{ Content = ($script:alert | ConvertTo-Json -Depth 20 -Compress); Headers = @{ ETag = $script:etag } }
+        $body = $script:alert.Clone()
+        if ($script:modified) { $body.systemData = @{ lastModifiedAt = $script:modified } }
+        return @{ Content = ($body | ConvertTo-Json -Depth 20 -Compress); Headers = @{ ETag = $script:etag } }
     }
     if ($Uri -like "*$($state.outputs.appInsightsId)*") {
         $resourceTags = if ($script:foreignApp) { @{ ownerToken = 'foreign'; demo = 'retailx-github-copilot'
@@ -382,8 +386,28 @@ Assert-AlertRejected 'query or evaluation settings drifted'
 Assert-Test ($script:patches -eq 0) 'An unexpected alert query must block the write.'
 Reset-AlertTest
 $script:etag = ''
-Assert-AlertRejected 'no usable ETag'
-Assert-Test ($script:patches -eq 0) 'A missing ETag must block the write.'
+$script:modified = $null
+Assert-AlertRejected 'neither an ETag nor a modification time'
+Assert-Test ($script:patches -eq 0) 'An unattributable alert must block the write.'
+$culture = [Globalization.CultureInfo]::CurrentCulture
+try {
+    [Globalization.CultureInfo]::CurrentCulture = [Globalization.CultureInfo]::new('nl-NL')
+    Reset-AlertTest
+    $script:etag = ''
+    $script:patchTimeout = $true
+    Assert-AlertRejected 'Synthetic uncertain write'
+    Assert-Test ($script:patches -eq 1 -and $state.pendingAlertEnable.version -like 'modified:2026-12-12T20:31:13*') `
+        'Without an ETag, the journal must record the modification time before the write.'
+    $script:alert.properties.enabled = $true
+    $failure = $null
+    try { Complete-CheckoutAlertObservation -State $state } catch { $failure = $_ }
+    Assert-Test ($failure.Exception.Message -like '*version did not change*' -and $state['pendingAlertEnable']) `
+        'An unchanged modification time cannot settle an uncertain operation.'
+    $script:modified = '2026-12-14T09:30:00Z'
+    $result = Complete-CheckoutAlertObservation -State $state
+    Assert-Test ($result.status -ceq 'EnabledObserved' -and $script:patches -eq 1 -and -not $state['pendingAlertEnable']) `
+        'A newer modification time must settle the enabled generation without replay.'
+} finally { [Globalization.CultureInfo]::CurrentCulture = $culture }
 Reset-AlertTest
 $script:patchTimeout = $true
 Assert-AlertRejected 'Synthetic uncertain write'
@@ -397,7 +421,7 @@ Assert-Test ($failure.Exception.Message -like '*not observed*' -and $state['pend
 $script:alert.properties.enabled = $true
 $failure = $null
 try { Complete-CheckoutAlertObservation -State $state } catch { $failure = $_ }
-Assert-Test ($failure.Exception.Message -like '*ETag did not change*' -and $state['pendingAlertEnable']) `
+Assert-Test ($failure.Exception.Message -like '*version did not change*' -and $state['pendingAlertEnable']) `
     'An unchanged generation cannot settle an uncertain operation.'
 $script:etag = '"v2"'
 $result = Complete-CheckoutAlertObservation -State $state

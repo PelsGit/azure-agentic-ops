@@ -18,8 +18,19 @@ function Get-CheckoutOwnedAlert {
     $bodyTag = [string]$alert['etag']
     if ($bodyTag -and $headerTag -and $bodyTag -cne $headerTag) { throw 'Alert ETag response is inconsistent.' }
     $etag = if ($headerTag) { $headerTag } else { $bodyTag }
-    if ([string]::IsNullOrWhiteSpace($etag) -or $etag -ceq '*' -or $etag -match '[\r\n]') {
-        throw 'Alert has no usable ETag; conditional enablement is unavailable.'
+    if ($etag -and ($etag -ceq '*' -or $etag -match '[\r\n]')) { throw 'Alert ETag is unusable.' }
+    if ($etag) {
+        $version = "etag:$etag"
+    } else {
+        # Scheduled query rules do not return ETags; attribute writes through the ARM modification time instead.
+        $modified = [DateTimeOffset]::MinValue
+        $systemData = $alert['systemData']
+        if ($systemData -isnot [System.Collections.IDictionary] -or
+            -not (ConvertTo-CheckoutUtcTimestamp -Value $systemData['lastModifiedAt'] -Result ([ref]$modified))) {
+            throw 'Alert has neither an ETag nor a modification time; enablement cannot be attributed.'
+        }
+        $etag = $null
+        $version = 'modified:' + $modified.ToUniversalTime().ToString('o', [Globalization.CultureInfo]::InvariantCulture)
     }
     $query = 'AppRequests | where TimeGenerated > ago(5m) and Name == "POST /checkout" and Success == true | extend country = tostring(Properties["retail.country"]) | where country in ("BE", "NL") | summarize p95 = percentile(DurationMs, 95), n = count() by country | where n >= 5 and p95 > 1000'
     $properties = $alert['properties']
@@ -47,7 +58,7 @@ function Get-CheckoutOwnedAlert {
         @($condition.dimensions[0].values).Count -ne 1 -or $condition.dimensions[0].values[0] -cne '*') {
         throw 'Latency alert query or evaluation settings drifted.'
     }
-    return @{ alert = $alert; etag = $etag; id = $expectedId }
+    return @{ alert = $alert; etag = $etag; version = $version; id = $expectedId }
 }
 
 function Assert-CheckoutAlertDependency {
@@ -184,15 +195,20 @@ function Complete-CheckoutAlertObservation {
     if (-not $pending) { return [pscustomobject]@{ status = 'NoPendingAlertOperation' } }
     if ($pending -isnot [System.Collections.IDictionary] -or $pending.kind -cne 'enable' -or
         $pending.alertId -ine $State.outputs.alertRuleId -or $pending.ownerToken -cne $State.ownerToken -or
-        [string]::IsNullOrWhiteSpace([string]$pending.etag)) {
+        ([string]::IsNullOrWhiteSpace([string]$pending['version']) -and [string]::IsNullOrWhiteSpace([string]$pending.etag))) {
         throw 'Invalid alert operation journal; retain state.'
     }
+    $pendingVersion = if ($pending['version']) { [string]$pending.version } else { "etag:$($pending.etag)" }
     $current = Get-CheckoutOwnedAlert -State $State
     if ($current.alert.properties.enabled -ne $true) {
         throw 'Alert enablement is not observed. Preserve the journal and inspect the original operation; do not replay.'
     }
-    if ($current.etag -ceq $pending.etag) {
-        throw 'Alert ETag did not change; enablement cannot be attributed to the observed generation.'
+    if ($current.version.Split(':')[0] -cne $pendingVersion.Split(':')[0]) {
+        throw 'Alert version kind changed; enablement cannot be attributed to the observed generation.'
+    }
+    if ($current.version -ceq $pendingVersion -or
+        ($pendingVersion.StartsWith('modified:') -and $current.version -lt $pendingVersion)) {
+        throw 'Alert version did not change; enablement cannot be attributed to the observed generation.'
     }
     $State.pendingAlertEnable = $null
     $State.alertEnableObservedUtc = [DateTimeOffset]::UtcNow.ToString('o')
@@ -226,7 +242,7 @@ function Invoke-CheckoutEnableAlert {
         throw 'Alert is already enabled without a pending owned operation; refusing adoption.'
     }
     $State.pendingAlertEnable = @{ kind = 'enable'; alertId = $current.id; ownerToken = $State.ownerToken
-        etag = $current.etag; startedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
+        etag = $current.etag; version = $current.version; startedAtUtc = [DateTimeOffset]::UtcNow.ToString('o') }
     Save-RetailState $State $statePath
     $null = Invoke-TokenRequest -Resource 'https://management.azure.com/' -Method PATCH -IfMatch $current.etag `
         -Uri "https://management.azure.com$($current.id)?api-version=2023-03-15-preview" `
