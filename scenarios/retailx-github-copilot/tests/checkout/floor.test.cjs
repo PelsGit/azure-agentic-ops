@@ -41,8 +41,10 @@ function floor(checkout) {
   return {element, posts, tick, hide() { document.hidden = true; onVisibility(); document.hidden = false; }};
 }
 
-test("live run is opt-in, stops on hide, respects budget and cannot restart after ending", async () => {
-  const f = floor(body => ({ok: true, json: () => ({...body, transactionId: "test", priceRoute: "primary"})}));
+const ok = body => ({ok: true, json: () => ({...body, transactionId: "test", priceRoute: "primary"})});
+
+test("live run is opt-in, stops on hide and lasts a whole demo until the safety stop", async () => {
+  const f = floor(ok);
   await f.tick(3);
   assert.equal(f.posts.length, 0);
   f.element("start").onclick();
@@ -55,11 +57,34 @@ test("live run is opt-in, stops on hide, respects budget and cannot restart afte
   await f.tick(3);
   assert.equal(f.posts.length, sent);
   f.element("pause").onclick();
-  await f.tick(125);
-  assert.equal(f.posts.length, 120);
-  f.element("start").onclick();
+  await f.tick(600);
+  assert.ok(f.posts.length > 900, "a fault, alert and fix fit in one run");
+  await f.tick(3000);
+  const stopped = f.posts.length;
+  assert.ok(stopped <= 6100);
+  assert.equal(f.element("start").hidden, false);
+  assert.equal(f.element("start").textContent, "Start new run");
   await f.tick(5);
-  assert.equal(f.posts.length, 120);
+  assert.equal(f.posts.length, stopped);
+});
+
+test("ended run restarts cleanly and ignores the previous run's late outcome", async () => {
+  let fail;
+  const f = floor(body => body.store === "BE-102" && !fail
+    ? new Promise((_, reject) => { fail = () => reject(new Error("transport timeout")); })
+    : ok(body));
+  f.element("start").onclick();
+  await f.tick(4);
+  assert.ok(fail);
+  f.element("end").onclick();
+  const ended = f.posts.length;
+  await f.tick(3);
+  assert.equal(f.posts.length, ended);
+  f.element("start").onclick();
+  fail();
+  await f.tick(4);
+  assert.notEqual(f.element("BE.status").textContent, "Outcome unknown");
+  assert.ok(f.posts.filter((p, i) => i >= ended && p.body.store === "BE-102").length >= 2);
 });
 
 test("unobserved checkout is not replayed or shown as a successful sale", async () => {
