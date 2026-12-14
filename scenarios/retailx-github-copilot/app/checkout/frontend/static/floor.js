@@ -1,5 +1,6 @@
 "use strict";
-const MAX_REQUESTS = 120, MAX_SECONDS = 120, QUEUE_LIMIT = 12;
+// Safety stop for a forgotten visible tab; arrivals are paced, so this also bounds the request count.
+const MAX_SECONDS = 3600, QUEUE_LIMIT = 12;
 const stores = infos.map(([country, , code]) => {
   const el = $(country);
   return {
@@ -9,14 +10,15 @@ const stores = infos.map(([country, , code]) => {
   };
 });
 let clock = 0, arrival = 0, paused = false, started = false, ended = false;
-let requests = 0, deadline = 0, lastFrame = performance.now();
+let run = 0, deadline = 0, lastFrame = performance.now();
 
 function badge(store, label, warn = false) {
   store.badge.textContent = label;
   store.badge.classList.toggle("slow", warn);
 }
 function controls() {
-  $("start").hidden = started;
+  $("start").hidden = started && !ended;
+  $("start").textContent = ended ? "Start new run" : "Start live run";
   $("pause").hidden = !started || ended;
   $("pause").textContent = paused ? "Resume" : "Pause arrivals";
   $("end").hidden = !started || ended;
@@ -28,11 +30,11 @@ function endRun(reason) {
 }
 function canSend(store) {
   return started && !paused && !ended && !store.blocked && !document.hidden &&
-    performance.now() < deadline && requests < MAX_REQUESTS;
+    performance.now() < deadline;
 }
 async function submit(store, lane) {
   lane.sent = true;
-  requests++;
+  const own = run;
   const before = performance.now();
   try {
     const response = await fetch("/checkout", {
@@ -42,6 +44,7 @@ async function submit(store, lane) {
     });
     if (!response.ok) throw new Error(response.status === 503 ? "Price service unavailable" : "Checkout failed");
     const receipt = await response.json();
+    if (own !== run) return;
     if (receipt.country !== store.country || receipt.store !== store.code || !receipt.transactionId ||
         !["primary", "legacy"].includes(receipt.priceRoute)) throw new Error("Invalid checkout receipt");
     const elapsed = (performance.now() - before) / 1000;
@@ -50,6 +53,8 @@ async function submit(store, lane) {
     // Exaggerate the *measured time*, never the route flag. Walking time is illustrative too.
     lane.release = clock + Math.min(elapsed * 3, 18);
   } catch (error) {
+    // A previous run's late outcome must not block or relabel the new run.
+    if (own !== run) return;
     store.blocked = lane.failed = true;
     const known = ["Price service unavailable", "Checkout failed", "Invalid checkout receipt"];
     badge(store, known.includes(error.message) ? error.message : "Outcome unknown", true);
@@ -58,8 +63,8 @@ async function submit(store, lane) {
 }
 function step(dt) {
   clock += dt;
-  if (started && !ended && (performance.now() >= deadline || requests >= MAX_REQUESTS)) {
-    endRun("Run limit reached.");
+  if (started && !ended && performance.now() >= deadline) {
+    endRun("Safety stop after 60 minutes.");
   }
   const arriving = clock >= arrival;
   if (arriving) arrival = clock + 1.2;
@@ -96,8 +101,21 @@ function step(dt) {
     s.wait.textContent = String(s.queue.length);
   }
 }
+function resetFloor() {
+  for (const s of stores) {
+    [...s.queue, ...s.lane.filter(Boolean), ...s.out].forEach(item => (item.p || item).node.remove());
+    s.queue = []; s.lane = [null, null, null]; s.out = []; s.blocked = false;
+    s.last.textContent = "—";
+    s.wait.textContent = "0";
+    badge(s, "No observation");
+  }
+  paused = ended = false;
+  arrival = clock;
+}
 $("start").onclick = () => {
-  if (started || document.hidden) return;
+  if ((started && !ended) || document.hidden) return;
+  if (ended) resetFloor();
+  run++;
   started = true;
   deadline = performance.now() + MAX_SECONDS * 1000;
   $("story").textContent = "Live run started. Both stores receive the same paced arrivals.";
@@ -113,7 +131,7 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 $("story").textContent = "Idle. Start to send synthetic purchases to the real checkout service.";
-$("legend").textContent = "Last checkout is the measured browser round-trip. Shopper movement and kiosk dwell are illustrative. One tab only; at most 120 requests or two minutes per run.";
+$("legend").textContent = "Last checkout is the measured browser round-trip. Shopper movement and kiosk dwell are illustrative. One tab only; End the run when done. A run stops itself after 60 minutes.";
 stores.forEach(s => badge(s, "No observation"));
 controls();
 function frame(t) {

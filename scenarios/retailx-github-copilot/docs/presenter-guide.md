@@ -66,9 +66,10 @@ Shopper motion and additional dwell (three times the observed duration,
 capped at 18 seconds) make its impact visible; these are not queue telemetry.
 No live control can change the route. Pause or hide the tab to stop new
 requests; outstanding requests settle. End the run to stop permanently.
-Each run stops sending after 120 seconds or 120 requests. Reload the floor
-to arm a new run when returning from the investigation. Do not reload
-while showing a backlog drain. A timeout blocks that store without replay;
+A run keeps sending until you select **End run**, so it covers the fault,
+alert and fix; it stops itself after 60 minutes if a visible tab is
+forgotten. Select **Start new run** to clear the floor and begin again
+without reloading. Do not restart while showing a backlog drain. A timeout blocks that store without replay;
 investigate the service before starting another run. Use `Ready`, not the
 animation, to prove recovery.
 
