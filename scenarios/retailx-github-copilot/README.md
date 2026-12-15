@@ -43,6 +43,12 @@ The site opens on the **Store floor** (`/`), an isometric comparison of Utrecht
 and Antwerp. It sends real checkouts only after the presenter selects
 **Start live run**; it has no simulated slowdown, so slow checkouts appear only
 when the fault is merged. The basket till is at `/till`. See the [presenter guide](docs/presenter-guide.md#miniature-markets) for limits and recovery.
+Both stores receive the same offered traffic: one shopper every 0.5 seconds.
+Visible rails guide a FIFO line through alternating openings to three kiosks;
+at twelve waiting shoppers, further arrivals are counted as **Not admitted
+(full)** without submitting a checkout. Offline movement tests contrast 60 ms
+and 1.8 s responses; this higher-traffic flow has not been live-verified in
+Azure.
 
 ## Prepare the estate
 

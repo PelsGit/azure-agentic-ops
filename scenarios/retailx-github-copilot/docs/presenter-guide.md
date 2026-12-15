@@ -58,10 +58,21 @@ The site opens on the **Store floor**. It has no simulated slowdown; slow
 Belgian checkouts appear only after the fault pull request is merged. In one
 presenter tab, select **Start live run**. Utrecht (`NL-401`) and
 Antwerp South (`BE-102`) each have three kiosks and room for twelve waiting
-shoppers. Both stores receive a steady stream of approximately one shopper
-every 1.2 seconds. Healthy stores should keep up; when the Belgian route is
-slow, compare its checkout timers with Utrecht. A persistent queue is not
-guaranteed at this arrival rate.
+shoppers. Both stores receive the same constant offered traffic: approximately
+one shopper every **0.5 seconds** (two per second per store). Rails with
+alternating end openings explain the serpentine walk; shoppers follow those
+openings and leave the line before turning into the kiosk aisle. Kiosks take
+shoppers from the head of the line in FIFO order; independent requests may
+complete in a different order.
+
+Healthy stores should keep up; at roughly 1.8-second checkout responses the
+slow store develops a visible standing queue. This is offered traffic, not a
+promise of two successful purchases per second. A full line turns additional
+arrivals away and increments **Not admitted (full)**; these shoppers neither
+appear off-floor nor submit requests, and are not failed checkouts. There is
+no hidden retry or deferred overflow backlog. Walking and occupied kiosks can
+also limit throughput. Browser scheduling may reduce the arrival rate; missed
+arrivals are never replayed in a catch-up burst.
 
 Each kiosk timer runs from submission to receipt, with no extra dwell.
 **Last checkout** and **Avg checkout** measure successful browser round-trips,
@@ -79,6 +90,24 @@ new run** to clear the floor and begin again without reloading. Do not restart
 while showing a backlog drain. A timeout blocks that store without replay;
 investigate the service before starting another run. Use `Ready`, not the
 animation, to prove recovery.
+
+This increases the previous floor traffic from about 0.83 to two offered
+shoppers per second per store, in addition to the VM's independent POS
+traffic. One floor tab offers at most 7,200 arrivals per store during its
+one-hour run (14,400 total); capacity and safety stops can reduce actual
+requests. Do not open multiple live floor tabs.
+
+Offline verification runs the actual controller and walking code with a
+deterministic clock and test-only responses at 60 ms (NL) and 1.8 s (BE).
+Over 90 seconds, both stores receive 180 offered arrivals: the fast store
+completes 174, has five shoppers walking and no overflow; the slow store
+completes 108, has ten queued and turns away 59. These are local simulation
+results, not Azure observations or fabricated live outcomes. Tests also cover
+FIFO kiosk allocation, rail openings, twelve-person capacity, no retry and
+the one-hour stop. The increased load, browser rendering/suspension behavior,
+actual response distribution and recovery backlog drain still require an
+authorized live rehearsal after normal human-reviewed release. This change
+does not deploy, inject a fault or reset the demo.
 
 Open **Basket till** (`/till`) and complete a Belgian and a Dutch checkout. Both return quickly.
 Use the architecture view in the till to explain the price route per country
