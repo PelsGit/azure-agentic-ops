@@ -125,12 +125,9 @@ The deployed SRE Agent is also configured with the scenario's owned Application
 Insights resource for **Operations Hub > Incident Analytics**. This uses the
 agent's `logConfiguration`; it is separate from the managed-identity access
 used to query checkout telemetry. New deployments configure it automatically.
-For an existing deployment, use the agent settings shown by the Operations Hub
-setup prompt to add that resource's connection string; `ConfigureSre` does not
-change this ARM setting, and `Up` intentionally refuses to replay an existing
-deployment generation. Incident analytics still needs incident activity before
-it can show meaningful metrics. See Microsoft's
-[Operations Hub documentation](https://learn.microsoft.com/azure/sre-agent/operations-hub).
+For an existing deployment, follow the
+[Incident Analytics setup guide](docs/incident-analytics.md). The dashboard
+needs incident activity before it can show meaningful metrics.
 
 Configuration uses the preview SRE data-plane API. Writes are journaled:
 if an outcome is unknown, run `ObserveSre` and retain the ownership state;
