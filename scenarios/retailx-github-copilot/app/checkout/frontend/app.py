@@ -33,6 +33,7 @@ PAGES.update({f"/{name}": (name, media) for name, media in (
     ("floor.css", "text/css"),
     ("floor-scene.js", "text/javascript"),
     ("floor.js", "text/javascript"),
+    ("floor-worker.js", "text/javascript"),
     ("architecture.js", "text/javascript"),
     ("architecture-data.js", "text/javascript"),
     ("architecture.css", "text/css"),
@@ -166,6 +167,7 @@ def browser_config() -> dict:
 @app.get("/floor", include_in_schema=False)
 @app.get("/floor.css", include_in_schema=False)
 @app.get("/floor.js", include_in_schema=False)
+@app.get("/floor-worker.js", include_in_schema=False)
 @app.get("/floor-scene.js", include_in_schema=False)
 @app.get("/architecture-data.js", include_in_schema=False)
 @app.get("/architecture.css", include_in_schema=False)
