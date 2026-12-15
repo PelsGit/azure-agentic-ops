@@ -463,6 +463,13 @@ function Invoke-CheckoutConfigureSre {
     Assert-CheckoutMcpProfile $State $IssueTools
     Assert-CheckoutSreIdle $connection
     Assert-CheckoutReadinessNoConflict -State $State -Connection $connection
+    if ($State['readinessOwned'] -and $State.readinessOwned['agent'] -eq $true -and
+        $State.readinessOwned['task'] -eq $true) {
+        $readinessDrift = Get-CheckoutReadinessDrift $State $connection
+        if ($readinessDrift.Count) {
+            throw "Existing readiness automation needs reconciliation before SRE configuration; no configuration changed: $($readinessDrift -join ' ')"
+        }
+    }
     $State.githubFollowUp = @{ repository = $IssueRepository; tools = @($IssueTools) }
     $State.sreConfigured = $false
     Save-RetailState $State $statePath

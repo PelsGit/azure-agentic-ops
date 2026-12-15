@@ -132,6 +132,10 @@ needs incident activity before it can show meaningful metrics.
 Configuration uses the preview SRE data-plane API. Writes are journaled:
 if an outcome is unknown, run `ObserveSre` and retain the ownership state;
 do not replay the write. Existing unowned readiness resources are not adopted.
+If an owned readiness agent's instructions differ from the current runbook,
+`ConfigureSre` stops before changing the investigator. Reconcile the owned
+agent safely before reconfiguring; do not delete it or discard ownership state
+to bypass the check.
 An earlier manually configured `Retailx daily health check` must be reconciled
 before configuring the managed one, to avoid duplicate daily runs. The managed
 configuration is covered by offline tests but has not yet been live-verified.
