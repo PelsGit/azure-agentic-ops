@@ -6,12 +6,14 @@ function Get-CheckoutReadTools {
 }
 
 function Get-CheckoutReadInstruction {
-    param([Parameter(Mandatory)][hashtable]$Outputs, [switch]$WithServiceLogs)
+    param([Parameter(Mandatory)][hashtable]$Outputs, [switch]$WithServiceLogs, [switch]$IncidentInvestigator)
     $text = Get-Content -LiteralPath (Join-Path $repository 'docs\agent-context\runbooks\checkout-investigation-reads.md') -Raw
     $text = $text.Replace("`r`n", "`n")
     $tables = @('AppRequests', 'AppDependencies', 'AppTraces')
     if ($WithServiceLogs) { $tables += 'Syslog' }
+    $policy = if ($IncidentInvestigator) { 'checkout-incident-read-policy.md' } else { 'checkout-standard-read-policy.md' }
     $values = @{
+        readPolicy = (Get-Content -LiteralPath (Join-Path $repository "docs\agent-context\runbooks\$policy") -Raw).Replace("`r`n", "`n").Trim()
         webAppId = "/subscriptions/$subscription/resourceGroups/$groupName/providers/Microsoft.Web/sites/$($Outputs.webAppName)"
         workspaceCustomerId = $Outputs.workspaceCustomerId
         schemaTables = ($tables | ForEach-Object { "``$_``" }) -join ', '
@@ -371,7 +373,7 @@ function Get-CheckoutSreSpec {
         repository = $followUp.repository; owner = ($followUp.repository -split '/')[0]
         repo = ($followUp.repository -split '/')[1]; ownerToken = $State.ownerToken
         alertRuleId = $State.outputs.alertRuleId; workspaceCustomerId = $State.outputs.workspaceCustomerId
-        readInvestigationGuidance = Get-CheckoutReadInstruction $State.outputs
+        readInvestigationGuidance = Get-CheckoutReadInstruction $State.outputs -IncidentInvestigator
         issueTools = ($tools -join ', ')
     }
     foreach ($key in $values.Keys) {

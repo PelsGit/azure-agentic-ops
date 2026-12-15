@@ -121,6 +121,13 @@ it does not repair Azure or create GitHub issues. UTC remains fixed when local
 clocks change. `VerifySre` checks its configuration; a useful report still
 requires fresh telemetry and a successful scheduled run.
 
+Only the latency incident investigator uses the incident read policy. It can
+finish the duplicate-issue search without a shared read budget, while each
+query still permits at most two corrections. The daily check keeps its existing
+limits. After merging this update, run `ConfigureSre` with the existing repository
+and tools, then `VerifySre` and `Ready`. Use a fresh incident, not a retry in
+an exhausted conversation. No route change or alert re-enablement is needed.
+
 The deployment template configures the SRE Agent with the scenario's owned
 Application Insights resource for **Operations Hub > Incident Analytics**.
 This uses the agent's `logConfiguration`; it is separate from the

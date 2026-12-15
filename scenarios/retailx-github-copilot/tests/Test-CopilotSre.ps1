@@ -65,7 +65,7 @@ $script:threads = @()
 $script:threadMessages = @{ state = 'Idle'; value = @() }
 $script:threadPermissions = @{ allow = @() }
 $script:hooks = @()
-$readGuidance = Get-CheckoutReadInstruction $state.outputs -WithServiceLogs
+$readGuidance = Get-CheckoutReadInstruction $state.outputs -IncidentInvestigator
 Assert-True ($readGuidance -notmatch 'at most 24 read operations|at most six discovery|six corrected KQL|Investigation budget exhausted|shared ceiling' -and
     $readGuidance -match 'duplicate-issue checks before writing' -and
     $readGuidance -match 'up to two corrected attempts per logical read query' -and
@@ -177,6 +177,16 @@ Assert-True ($readiness.schedule -ceq '0 5 * * *' -and $readiness.instruction -n
     $readiness.instruction -notmatch 'GitHub issue operations may write') 'Readiness schedule or safety guidance is incorrect.'
 $readinessTaskPath = "/api/v2/extendedAgent/scheduledtasks/$customAgentName-readiness"
 $readinessAgentPath = "/api/v2/extendedAgent/agents/$customAgentName-readiness"
+$investigatorPath = "/api/v2/extendedAgent/agents/$customAgentName"
+$currentInstructions = $script:store[$investigatorPath].properties.instructions
+$previousGuidance = Get-CheckoutReadInstruction $state.outputs
+Assert-True ($readiness.instruction.Contains('at most six discovery operations') -and
+    $currentInstructions.Contains($readGuidance) -and $currentInstructions -notmatch 'Investigation budget exhausted') 'Read policies are not isolated.'
+$script:store[$investigatorPath].properties.instructions = $currentInstructions.Replace($readGuidance, $previousGuidance)
+$before = $script:writes
+$null = Invoke-CheckoutConfigureSre $state 'owner/repo' $tools
+Assert-True ($script:writes -eq $before + 1 -and $script:store[$investigatorPath].properties.instructions -ceq $currentInstructions -and
+    $state.sreConfigured -and -not $state.pendingSre) 'Upgrade must update only the investigator and verify the result.'
 $before = $script:writes
 $script:store[$readinessAgentPath].properties.instructions = 'outdated or unexpected instructions'
 Assert-Throws { Invoke-CheckoutConfigureSre $state 'owner/repo' $tools } 'Readiness instruction drift allowed partial configuration.'
