@@ -1,6 +1,6 @@
 "use strict";
 // The deadline and paced arrivals bound a forgotten run.
-const MAX_SECONDS = 3600, QUEUE_LIMIT = 12;
+const MAX_SECONDS = 3600, QUEUE_LIMIT = 12, ARRIVAL_INTERVAL_SECONDS = 1.2;
 const positions = Array.from({length: QUEUE_LIMIT}, (_, i) => {
   const row = Math.floor(i / 4), column = i % 4;
   return [75 + 49 * (row === 1 ? column : 3 - column), 142 + 30 * row];
@@ -18,7 +18,7 @@ const stores = infos.map(([country, , code]) => {
   };
 });
 let clock = 0, arrival = 0, paused = false, started = false, ended = false;
-let run = 0, deadline = 0, wallDeadline = 0, lastFrame = performance.now(), wave = 0;
+let run = 0, deadline = 0, wallDeadline = 0, lastFrame = performance.now();
 let backgroundWorker = null;
 
 function badge(store, label, warn = false) {
@@ -81,11 +81,7 @@ function step(dt) {
     endRun("Safety stop after 60 minutes.");
   }
   const arriving = clock >= arrival;
-  // Nine arrivals per 10.8 seconds: short rushes at the original mean rate.
-  if (arriving) {
-    wave = (wave + 1) % 9;
-    arrival = clock + (wave ? .45 : 7.2);
-  }
+  if (arriving) arrival = clock + ARRIVAL_INTERVAL_SECONDS;
   for (const s of stores) {
     if (arriving && canSend(s) && s.queue.length < QUEUE_LIMIT) {
       s.queue.push({...person(s), slot: QUEUE_LIMIT, waited: 0});
@@ -148,7 +144,6 @@ function resetFloor() {
   }
   paused = ended = false;
   arrival = clock;
-  wave = 0;
 }
 $("start").onclick = () => {
   if ((started && !ended) || document.hidden) return;
