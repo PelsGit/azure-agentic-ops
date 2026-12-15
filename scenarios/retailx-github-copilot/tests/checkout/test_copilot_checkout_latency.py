@@ -158,7 +158,8 @@ def test_web_till_page_and_channel(price_server, monkeypatch):
 
     pages = (("/", "text/html"), ("/till", "text/html"), ("/till.js", "text/javascript"), ("/till.css", "text/css"),
              ("/floor", "text/html"), ("/floor.js", "text/javascript"),
-             ("/floor-scene.js", "text/javascript"), ("/floor.css", "text/css"))
+             ("/floor-scene.js", "text/javascript"), ("/floor-worker.js", "text/javascript"),
+             ("/floor.css", "text/css"))
     for path, media in pages:
         response = client.get(path)
         assert response.status_code == 200 and response.headers["content-type"].startswith(media)

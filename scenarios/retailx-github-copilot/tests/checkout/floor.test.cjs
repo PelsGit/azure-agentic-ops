@@ -5,6 +5,7 @@ const { join } = require("node:path");
 const vm = require("node:vm");
 
 const source = readFileSync(join(__dirname, "../../app/checkout/frontend/static/floor.js"), "utf8");
+const workerSource = readFileSync(join(__dirname, "../../app/checkout/frontend/static/floor-worker.js"), "utf8");
 
 // Drive the actual presenter controller with a deterministic clock and no network or renderer.
 function floor(checkout) {
@@ -17,11 +18,22 @@ function floor(checkout) {
     });
     return elements.get(id);
   }
-  let now = 0, onVisibility;
+  let now = 0, wallOffset = 0, onVisibility, worker;
   const document = { hidden: false, addEventListener: (_, fn) => { onVisibility = fn; } };
+  class Worker {
+    constructor(url) {
+      assert.equal(url, "/floor-worker.js");
+      worker = this;
+      vm.runInNewContext(workerSource, {
+        setInterval: (callback, interval) => { this.tick = callback; assert.equal(interval, 100); },
+        postMessage: value => this.onmessage?.({data: value})
+      });
+    }
+    terminate() { this.terminated = true; }
+  }
   const context = vm.createContext({
     AbortSignal, performance: { now: () => now },
-    document, requestAnimationFrame() {},
+    Date: {now: () => now + wallOffset}, Worker, document, requestAnimationFrame() {},
     $: element, infos: [["NL", "Utrecht", "NL-401"], ["BE", "Antwerp", "BE-102"]],
     move: (p, x, y) => { p.x = x; p.y = y; return true; },
     person: () => ({node: {remove() {}}}), lanes: [112, 186, 251],
@@ -39,8 +51,18 @@ function floor(checkout) {
       await new Promise(resolve => setImmediate(resolve));
     }
   };
-  return {element, posts, tick, store: vm.runInContext("stores[1]", context),
-    hide() { document.hidden = true; onVisibility(); document.hidden = false; }};
+  const tickHidden = async seconds => {
+    for (let i = 0; i < seconds * 10; i++) {
+      now += 100;
+      if (worker && !worker.terminated) worker.tick();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  };
+  return {element, posts, tick, tickHidden, store: vm.runInContext("stores[1]", context),
+    hide() { document.hidden = true; onVisibility(); },
+    show() { document.hidden = false; onVisibility(); },
+    jumpWall(seconds) { wallOffset += seconds * 1000; },
+    get worker() { return worker; }};
 }
 
 const ok = body => ({ok: true, json: () => ({...body, transactionId: "test", priceRoute: "primary"})});
@@ -101,7 +123,7 @@ test("a full line drains in FIFO order through every bend without jumping slots"
   assert.deepEqual(dispatched, line);
 });
 
-test("live run is opt-in, stops on hide and lasts a whole demo until the safety stop", async () => {
+test("live run continues in a hidden tab until the one-hour safety stop", async () => {
   const f = floor(ok);
   await f.tick(3);
   assert.equal(f.posts.length, 0);
@@ -112,18 +134,61 @@ test("live run is opt-in, stops on hide and lasts a whole demo until the safety 
   assert.deepEqual(new Set(f.posts.map(p => p.body.store)), new Set(["NL-401", "BE-102"]));
   assert.ok(f.posts.every(p => p.url === "/checkout" && p.body.channel === "web"));
   f.hide();
-  await f.tick(3);
-  assert.equal(f.posts.length, sent);
+  await f.tickHidden(600);
+  assert.ok(f.posts.length > sent + 900, "both stores continue through a backgrounded demo");
   f.element("pause").onclick();
-  await f.tick(600);
-  assert.ok(f.posts.length > 900, "a fault, alert and fix fit in one run");
-  await f.tick(3000);
+  const paused = f.posts.length;
+  await f.tickHidden(3);
+  assert.equal(f.posts.length, paused);
+  f.element("pause").onclick();
+  await f.tickHidden(3000);
   const stopped = f.posts.length;
   assert.ok(stopped <= 6100);
+  assert.equal(f.worker.terminated, true);
   assert.equal(f.element("start").hidden, false);
   assert.equal(f.element("start").textContent, "Start new run");
-  await f.tick(5);
+  await f.tickHidden(5);
   assert.equal(f.posts.length, stopped);
+});
+
+test("a suspended hidden tab cannot send after the wall-clock deadline", async () => {
+  const f = floor(ok);
+  f.element("start").onclick();
+  f.hide();
+  await f.tickHidden(4);
+  const sent = f.posts.length;
+  f.jumpWall(3600);
+  await f.tickHidden(.1);
+  assert.equal(f.posts.length, sent);
+  assert.equal(f.worker.terminated, true);
+  f.show();
+  assert.equal(f.element("start").textContent, "Start new run");
+});
+
+test("background scheduling failure ends the run visibly", async () => {
+  const f = floor(ok);
+  f.element("start").onclick();
+  f.hide();
+  f.worker.onerror();
+  assert.equal(f.worker.terminated, true);
+  assert.match(f.element("story").textContent, /Background scheduling failed/);
+  const sent = f.posts.length;
+  await f.tickHidden(4);
+  assert.equal(f.posts.length, sent);
+});
+
+test("returning to the tab stops background scheduling without pausing", async () => {
+  const f = floor(ok);
+  f.element("start").onclick();
+  f.hide();
+  await f.tickHidden(4);
+  const sent = f.posts.length;
+  const worker = f.worker;
+  f.show();
+  assert.equal(worker.terminated, true);
+  await f.tick(4);
+  assert.ok(f.posts.length > sent);
+  assert.equal(f.element("pause").textContent, "Pause arrivals");
 });
 
 test("ended run restarts cleanly and ignores the previous run's late outcome", async () => {

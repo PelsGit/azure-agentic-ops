@@ -1,5 +1,5 @@
 "use strict";
-// Safety stop for a forgotten visible tab; arrivals are paced, so this also bounds the request count.
+// The deadline and paced arrivals bound a forgotten run.
 const MAX_SECONDS = 3600, QUEUE_LIMIT = 12;
 const positions = Array.from({length: QUEUE_LIMIT}, (_, i) => {
   const row = Math.floor(i / 4), column = i % 4;
@@ -18,7 +18,8 @@ const stores = infos.map(([country, , code]) => {
   };
 });
 let clock = 0, arrival = 0, paused = false, started = false, ended = false;
-let run = 0, deadline = 0, lastFrame = performance.now(), wave = 0;
+let run = 0, deadline = 0, wallDeadline = 0, lastFrame = performance.now(), wave = 0;
+let backgroundWorker = null;
 
 function badge(store, label, warn = false) {
   store.badge.textContent = label;
@@ -33,12 +34,15 @@ function controls() {
 }
 function endRun(reason) {
   ended = true;
+  stopBackground();
   $("story").textContent = reason + " No more checkouts will be sent.";
   controls();
 }
+function expired() {
+  return performance.now() >= deadline || Date.now() >= wallDeadline;
+}
 function canSend(store) {
-  return started && !paused && !ended && !store.blocked && !document.hidden &&
-    performance.now() < deadline;
+  return started && !paused && !ended && !store.blocked && !expired();
 }
 async function submit(store, lane) {
   lane.sent = true;
@@ -73,7 +77,7 @@ async function submit(store, lane) {
 }
 function step(dt) {
   clock += dt;
-  if (started && !ended && performance.now() >= deadline) {
+  if (started && !ended && expired()) {
     endRun("Safety stop after 60 minutes.");
   }
   const arriving = clock >= arrival;
@@ -152,16 +156,42 @@ $("start").onclick = () => {
   run++;
   started = true;
   deadline = performance.now() + MAX_SECONDS * 1000;
+  wallDeadline = Date.now() + MAX_SECONDS * 1000;
   $("story").textContent = "Live run started. Both stores receive the same paced arrivals.";
   controls();
 };
 $("pause").onclick = () => { paused = !paused; controls(); };
 $("end").onclick = () => endRun("Run ended.");
+function stopBackground() {
+  if (backgroundWorker) backgroundWorker.terminate();
+  backgroundWorker = null;
+}
+function startBackground() {
+  if (!started || ended || backgroundWorker) return;
+  try {
+    const worker = new Worker("/floor-worker.js");
+    backgroundWorker = worker;
+    lastFrame = performance.now();
+    worker.onmessage = () => {
+      if (backgroundWorker !== worker || !document.hidden) return;
+      const now = performance.now();
+      const dt = Math.min(.25, (now - lastFrame) / 1000);
+      lastFrame = now;
+      step(dt);
+    };
+    worker.onerror = () => {
+      if (backgroundWorker === worker) endRun("Background scheduling failed.");
+    };
+  } catch {
+    endRun("Background scheduling unavailable.");
+  }
+}
 document.addEventListener("visibilitychange", () => {
-  if (started && !ended && document.hidden) {
-    paused = true;
-    $("story").textContent = "Arrivals paused while the floor was hidden.";
-    controls();
+  if (document.hidden) startBackground();
+  else {
+    stopBackground();
+    lastFrame = performance.now();
+    if (started && !ended && expired()) endRun("Safety stop after 60 minutes.");
   }
 });
 $("story").textContent = "Idle. Start to send synthetic purchases to the real checkout service.";

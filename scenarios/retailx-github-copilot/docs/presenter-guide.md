@@ -69,12 +69,14 @@ not Azure server duration. **Shoppers waiting** counts everyone in the
 serpentine line, including walkers. **Avg queue wait** averages stationary
 time in line for shoppers dispatched to a kiosk, including zero waits.
 These are simulated queue metrics. Both averages reset on a new run.
-No live control can change the route. Pause or hide the tab to stop new
-requests; outstanding requests settle. End the run to stop permanently.
+No live control can change the route. Pausing stops new requests; outstanding
+requests settle. The live run continues when the tab is hidden, subject to
+browser suspension or tab disposal. End the run to stop permanently.
 A run keeps sending until you select **End run**, so it covers the fault,
-alert and fix; it stops itself after 60 minutes if a visible tab is
-forgotten. Select **Start new run** to clear the floor and begin again
-without reloading. Do not restart while showing a backlog drain. A timeout blocks that store without replay;
+alert and fix; its one-hour deadline applies even while the tab is hidden. No
+requests are sent after that deadline when the browser resumes. Select **Start
+new run** to clear the floor and begin again without reloading. Do not restart
+while showing a backlog drain. A timeout blocks that store without replay;
 investigate the service before starting another run. Use `Ready`, not the
 animation, to prove recovery.
 
