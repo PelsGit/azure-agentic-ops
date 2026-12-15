@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8"><meta name="MSRAI_Label_c3feb43e-95d4-42a1-ae97-85d136991a95_AI_Disclosure" content="Made with AI">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Azure SRE Agent · The reliability loop</title>
+<style>
+:root{
+  --bg:#0b0f17; --bg2:#121826; --panel:#161e2e; --line:#2a3550; --text:#f3f6fb; --muted:#a9b4c8;
+  --blue:#00a4ef; --green:#7fba00; --yellow:#ffb900; --red:#f25022;
+  --fs:clamp(16px,1.25vw,30px);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:var(--fs);overflow:hidden}
+body{background:radial-gradient(1200px 700px at 30% 45%, #14203a 0%, var(--bg) 70%)}
+.app{display:grid;grid-template-rows:auto 1fr auto auto;height:100vh;padding:1.6vh 2.2vw 1.4vh;gap:1.6vh}
+header{display:flex;align-items:center;gap:1.2vw}
+.mslogo{width:2.2em;height:2.2em;flex:none}
+.brand{display:flex;flex-direction:column;line-height:1.15}
+.brand .ms{font-size:.8em;color:var(--muted);letter-spacing:.02em}
+.brand h1{margin:0;font-size:1.9em;font-weight:650;letter-spacing:-.01em}
+.spacer{flex:1}
+.tabs{display:flex;gap:.6vw}
+.tab{font:inherit;font-size:.9em;font-weight:650;color:var(--muted);background:transparent;border:2px solid var(--line);border-radius:.7em;padding:.5em 1.1em;cursor:pointer}
+.tab .k{font-size:.75em;opacity:.7;margin-inline-end:.4em}
+.tab:hover,.tab:focus-visible{border-color:var(--blue);outline:none;color:var(--text)}
+.tab.active{color:#001018;background:var(--blue);border-color:var(--blue)}
+main{display:grid;grid-template-columns:55fr 45fr;gap:2vw;min-height:0}
+.vis{position:relative;min-height:0;display:flex;align-items:center;justify-content:center}
+.vis svg{width:100%;height:100%;max-height:100%}
+.hidden{display:none !important}
+.ring{fill:none;stroke:#2c3a5c;stroke-width:6}
+.flow{fill:none;stroke:var(--blue);stroke-width:6;stroke-dasharray:14 26;animation:flow 2.4s linear infinite;opacity:.75}
+@keyframes flow{to{stroke-dashoffset:-80}}
+.node{cursor:pointer}
+.node circle.c{fill:var(--panel);stroke:var(--line);stroke-width:4;transition:all .25s}
+.node:hover circle.c,.node:focus circle.c{stroke:var(--blue)}
+.node.active circle.c{fill:#0d2a40;stroke:var(--blue);stroke-width:7}
+.node:focus{outline:none}
+.node text.lbl{fill:var(--text);font-size:28px;font-weight:650;text-anchor:middle}
+.node text.num{fill:var(--muted);font-size:17px;text-anchor:middle;font-weight:600}
+.tag text{font-size:16px;font-weight:700;text-anchor:middle}
+.tag.agent rect{fill:#063247;stroke:var(--blue);stroke-width:2}
+.tag.agent text{fill:#7fd6ff}
+.tag.human rect{fill:#3d2c00;stroke:var(--yellow);stroke-width:2}
+.tag.human text{fill:#ffd66b}
+.tag.mix rect{fill:#17233a;stroke:#8fa3c7;stroke-width:2}
+.tag.mix text{fill:#dbe5f7}
+.center .t1{fill:var(--text);font-size:30px;font-weight:700;text-anchor:middle}
+.center .t2{fill:var(--muted);font-size:18px;text-anchor:middle}
+.layer{cursor:pointer}
+.layer circle{stroke:#33456b;stroke-width:2;transition:all .25s}
+.layer:hover circle,.layer:focus circle{stroke:var(--green);stroke-width:4}
+.layer.active circle{stroke:var(--green);stroke-width:6}
+.layer:focus{outline:none}
+.layer text{fill:var(--text);font-size:22px;font-weight:650;text-anchor:middle;pointer-events:none}
+.layer.core circle{fill:#3d2c00;stroke:var(--yellow);stroke-width:4}
+.layer.core text{fill:#ffd66b;font-size:24px;font-weight:800}
+.layer.core.active circle{stroke-width:8}
+.panel{background:linear-gradient(180deg,var(--panel),var(--bg2));border:2px solid var(--line);border-radius:1em;padding:2.2vh 1.7vw;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.panel .eyebrow{font-size:.72em;letter-spacing:.16em;text-transform:uppercase;color:var(--blue);font-weight:700}
+.panel h2{margin:.25em 0 .35em;font-size:1.65em;line-height:1.15}
+.panel p.lead{font-size:1.08em;line-height:1.35;margin:0 0 .6em}
+.panel ul{margin:0;padding-inline-start:1.1em;line-height:1.4}
+.panel li{margin:.25em 0}
+.panel .sec{font-size:.66em;letter-spacing:.15em;text-transform:uppercase;color:var(--muted);font-weight:700;margin:.5em 0 .35em}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:.6em}
+.card{background:#0f1a2b;border:2px solid var(--line);border-radius:.6em;padding:.5em .75em;font-size:.84em;line-height:1.3;position:relative}
+.card b{display:block;font-size:1.12em;margin-bottom:.15em}
+.card.key{border-color:var(--blue);background:#0b2236;grid-column:1/-1}
+.card.key .pill{position:absolute;inset-block-start:-.75em;inset-inline-end:.8em;font-size:.68em;font-weight:800;letter-spacing:.06em;text-transform:uppercase;background:var(--blue);color:#001018;border-radius:.4em;padding:.1em .5em}
+.card .flowline{color:#7fd6ff;font-weight:600}
+.panel .now{margin-top:auto;border-radius:.7em;padding:.65em .9em;font-size:.92em;line-height:1.35;background:#0f1a2b;border-inline-start:6px solid var(--yellow)}
+.panel .now b{color:var(--yellow)}
+.fade{animation:fade .3s ease}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.dimmer{display:grid;grid-template-columns:auto 1fr;gap:1vw;align-items:center}
+.rowlabel{font-size:.72em;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);font-weight:700;padding-inline-end:.4vw}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:.6vw}
+.step{font:inherit;color:var(--muted);background:transparent;border:2px solid var(--line);border-radius:.8em;padding:.55em .8em;cursor:pointer;text-align:start}
+.step b{display:block;color:var(--text);font-size:.95em}
+.step span{display:block;font-size:.7em}
+.step:hover,.step:focus-visible{border-color:var(--yellow);outline:none}
+.step.active{border-color:var(--yellow);background:linear-gradient(90deg,#2b2000,#1a1708)}
+.step.active b{color:#ffd66b}
+.steps .bar{grid-column:1/-1;height:.45em;border-radius:1em;background:linear-gradient(90deg,#ffe48a 0%,#ffb900 35%,#3a5d8f 75%,#0e1a2e 100%);opacity:.85}
+.home{display:flex;align-items:center;gap:1.2vw;cursor:pointer;border-radius:.6em}
+.home:focus-visible{outline:2px solid var(--blue);outline-offset:.3em}
+.blk{cursor:pointer}
+.blk > rect{fill:var(--panel);stroke-width:3;transition:all .25s}
+.blk:hover > rect,.blk:focus > rect{stroke-width:5}
+.blk.active > rect{fill:#10243a;stroke-width:7}
+.blk:focus{outline:none}
+.blk .kick{font-size:16px;font-weight:800;letter-spacing:.2em;fill:var(--muted)}
+.blk .bt{font-size:31px;font-weight:700;fill:var(--text)}
+.blk .bs{font-size:19px;fill:var(--muted)}
+.sre-big{font-size:118px;font-weight:800;text-anchor:middle;fill:var(--text);letter-spacing:.04em}
+.sre-sub{font-size:34px;font-weight:600;text-anchor:middle;fill:var(--muted)}
+.chev{fill:none;stroke:#5d6f93;stroke-width:4}
+footer{display:flex;justify-content:center;align-items:center}
+footer .msg{font-size:.95em;color:var(--text);font-weight:600}
+footer .msg em{font-style:normal;color:var(--yellow)}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="home" id="home" tabindex="0" role="link" aria-label="Back to start">
+    <svg class="mslogo" viewBox="0 0 23 23" role="img" aria-label="Microsoft">
+      <rect x="1" y="1" width="10" height="10" fill="#f25022"/><rect x="12" y="1" width="10" height="10" fill="#7fba00"/>
+      <rect x="1" y="12" width="10" height="10" fill="#00a4ef"/><rect x="12" y="12" width="10" height="10" fill="#ffb900"/>
+    </svg>
+    <div class="brand">
+      <div class="ms">Microsoft Azure</div>
+      <h1>Azure SRE Agent</h1>
+    </div>
+    </div>
+    <div class="spacer"></div>
+    <nav class="tabs">
+      <button class="tab" id="tabLoop" type="button"><span class="k">1</span>The reliability loop</button>
+      <button class="tab" id="tabGuard" type="button"><span class="k">2</span>Guardrails</button>
+    </nav>
+  </header>
+
+  <main>
+    <div class="vis">
+      <svg id="introSvg" viewBox="0 0 800 700" aria-label="SRE, WAF and Azure SRE Agent">
+        <text class="sre-big" x="400" y="118">SRE</text>
+        <text class="sre-sub" x="400" y="168">Site Reliability Engineering</text>
+        <g id="blocks"></g>
+      </svg>
+      <svg id="loopSvg" class="hidden" viewBox="0 0 800 700" aria-label="Reliability loop">
+        <circle class="ring" cx="400" cy="330" r="235"/>
+        <circle class="flow" cx="400" cy="330" r="235"/>
+        <g class="center">
+          <g transform="translate(374,226) scale(2.3)">
+            <rect x="0" y="0" width="10" height="10" fill="#f25022"/><rect x="11" y="0" width="10" height="10" fill="#7fba00"/>
+            <rect x="0" y="11" width="10" height="10" fill="#00a4ef"/><rect x="11" y="11" width="10" height="10" fill="#ffb900"/>
+          </g>
+          <text class="t1" x="400" y="320">Azure SRE Agent</text>
+          <text class="t2" x="400" y="349">Your AI operations teammate</text>
+          <text class="t2" x="400" y="375">runs in Azure · managed by Microsoft</text>
+        </g>
+        <g id="nodes"></g>
+      </svg>
+      <svg id="guardSvg" class="hidden" viewBox="0 0 800 690" aria-label="Guardrail layers">
+        <g id="layers"></g>
+      </svg>
+    </div>
+    <section class="panel" id="panel" aria-live="polite"></section>
+  </main>
+
+  <div class="dimmer">
+    <div class="rowlabel">Dimmer</div>
+    <div class="steps" id="steps"><div class="bar"></div></div>
+  </div>
+
+  <footer>
+    <div class="msg">Detects. Investigates. Acts within your guardrails. Learns. <em>Humans stay in control.</em></div>
+  </footer>
+</div>
+
+<script>
+const DIM = [
+  { name:"Notify", sub:"Agent investigates, humans act" },
+  { name:"Open an issue", sub:"Agent hands off, humans decide" },
+  { name:"Runbook + approval", sub:"Agent proposes, humans approve" },
+  { name:"Autonomous", sub:"Agent acts, humans handle exceptions" }
+];
+
+const NODES = [
+  { label:"Detect", n:"1", x:400, y:95,
+    eyebrow:"Step 1 · Detect", title:"It notices before your customers do",
+    lead:"Alerts and schedules start the agent automatically, day or night.",
+    items:["Azure Monitor alerts and Application Insights","Incident platforms such as ServiceNow and PagerDuty","Scheduled health checks and your own tools via MCP"],
+    tags:["agent","agent","agent","agent"],
+    now:["Alert fires; agent starts.","Alert fires; agent starts.","Alert fires; agent starts.","Alert fires; agent starts."] },
+  { label:"Investigate", n:"2", x:635, y:330,
+    eyebrow:"Step 2 · Investigate", title:"Root cause in minutes, with the evidence",
+    lead:"It connects metrics, logs, recent changes and code into one explanation.",
+    items:["Correlates signals across systems and recent deployments","Compares with earlier incidents","Every finding links to its source"],
+    tags:["agent","agent","agent","agent"],
+    now:["Read-only investigation; findings shared with the team.","Findings become the content of the issue it raises.","Findings come with a proposed runbook to approve.","Findings select the approved response for this incident type."] },
+  { label:"Act", n:"3", x:400, y:565, act:true,
+    eyebrow:"Step 3 · Act", title:"How it responds is your choice",
+    tags:["human","mix","mix","agent"],
+    now:["Agent shares findings; humans choose and run the fix.","Agent raises a GitHub issue; a human hands it to Copilot and approves the merge.","Agent proposes a runbook; a human approves. Code fixes still go through GitHub.","Approved runbooks run automatically; issues go straight to Copilot; humans approve by exception."] },
+  { label:"Learn", n:"4", x:165, y:330,
+    eyebrow:"Step 4 · Learn", title:"Every incident makes the next one faster",
+    lead:"Investigations become memory; fixes become reusable skills.",
+    items:["Knowledge stays when people move on","New runbooks and skills are proposed for approval","Production signals feed back into planning"],
+    tags:["mix","mix","mix","mix"],
+    now:["Agent remembers; humans approve new skills.","Agent remembers; humans approve new skills.","Agent remembers; humans approve new skills.","Agent remembers; humans approve new skills."] }
+];
+
+const ACT_HTML =
+  '<div class="sec">Mode · set per incident type</div>'+
+  '<div class="cards">'+
+    '<div class="card"><b>Review</b>Agent proposes the action; a human approves before infrastructure is changed.</div>'+
+    '<div class="card"><b>Autonomous</b>Agent acts within its permissions and reports what it did.</div>'+
+  '</div>'+
+  '<div class="sec">Ways to restore</div>'+
+  '<div class="cards">'+
+    '<div class="card" style="grid-column:1/-1"><b>Runbooks for known issues</b>Approved procedures to restart, scale out, fail over or roll back. Restores service fast.</div>'+
+    '<div class="card key"><span class="pill">Key handoff</span><b>Raise a GitHub issue → GitHub Copilot</b>'+
+      '<span class="flowline">Issue with the full investigation → Copilot coding agent proposes the fix as a pull request → humans review and merge.</span> A permanent fix, through your normal development flow.</div>'+
+  '</div>';
+
+const TAGTXT = { agent:"Agent", human:"Human", mix:"Agent + human" };
+
+/* Guardrail layers, outside in. Core = Human. */
+const LAYERS = [
+  { label:"Network", r:325, fill:"#0f1a2e",
+    eyebrow:"Guardrail layer · Network", h:"It runs inside your network boundary",
+    lead:"With VNet integration the agent operates within your private network.",
+    items:["Your network security rules and private DNS apply","Reaches only the endpoints you allow","The same boundary as your other Azure workloads"] },
+  { label:"Identity", r:270, fill:"#122039",
+    eyebrow:"Guardrail layer · Identity", h:"An identity you govern like any other",
+    lead:"It runs as its own managed identity with Azure role-based access.",
+    items:["Access only to the resources you assign","Admin and User roles decide who manages and approves","Every action is logged and auditable"] },
+  { label:"Data", r:215, fill:"#152745",
+    eyebrow:"Guardrail layer · Data", h:"Where your operational data lives",
+    lead:"Conversations, memory and knowledge are stored in the Azure region you deploy the agent to.",
+    items:["Isolated per tenant and subscription","Not used to train models","Kept until you delete it; the model provider is a per-agent setting"] },
+  { label:"Tools", r:160, fill:"#192f52",
+    eyebrow:"Guardrail layer · Tools", h:"It can only use what you hand it",
+    lead:"Every tool call passes governance rules before it runs.",
+    items:["Allow, ask or deny, per tool","Hooks add your own checks before or after actions","Connectors, MCP servers and skills only as you approve them"] },
+  { label:"Approvals", r:105, fill:"#1d3660",
+    eyebrow:"Guardrail layer · Approvals", h:"You decide when it may act alone",
+    lead:"Each incident type has its own mode.",
+    items:["Review: it proposes, an authorised human approves","Autonomous: it acts, then reports what it did","Change the mode per incident type at any time"] },
+  { label:"Human", r:52, core:true,
+    eyebrow:"At the centre · Human", h:"Humans stay in control",
+    lead:"Every layer is set, owned and changed by people.",
+    items:["Set intent, guardrails and boundaries","Approve the changes that matter","Dim back up to full human control in minutes"] }
+];
+
+const BLOCKS = [
+  { kick:"WHAT GOOD LOOKS LIKE", t:"Well-Architected Framework", s:"Reliability pillar: resilient, recoverable, available", color:"#7fba00", y:215,
+    eyebrow:"Azure Well-Architected Framework", h:"The Reliability pillar: what good looks like",
+    lead:"A reliable workload withstands faults, recovers within agreed targets and stays available.",
+    items:["<b>Design for resilience:</b> detect and withstand faults","<b>Design for recovery:</b> restore within agreed targets","<b>Design for operations:</b> observe, alert and learn from failures"],
+    now:"<b>Where the agent helps:</b> self-healing (RE:07), recovery plans (RE:09), health monitoring and post-incident analysis (RE:10)." },
+  { kick:"HOW TEAMS RUN IT", t:"SRE practice", s:"Reliability targets · incident response · learning", color:"#ffb900", y:375,
+    eyebrow:"Site Reliability Engineering", h:"The practice: how teams run reliability",
+    lead:"An engineering discipline that helps an organisation sustainably reach the right level of reliability.",
+    items:["Reliability targets agreed with the business","Monitoring and incident response","Learning from failure, without blame","Automating repetitive operational work (toil)"],
+    now:"<b>Where the agent helps:</b> it takes on the toil, so engineers spend their time improving reliability." },
+  { kick:"WITH AN AI TEAMMATE", t:"Azure SRE Agent", s:"Runs the practice day to day, within your guardrails", color:"#00a4ef", y:535, ms:true,
+    eyebrow:"Azure SRE Agent", h:"The AI teammate inside that practice",
+    lead:"It brings the SRE practice to life as a continuous loop.",
+    items:["<b>Monitoring</b> becomes Detect","<b>Incident response</b> becomes Investigate and Act","<b>Recovery plans</b> become runbooks","<b>Learning from failure</b> becomes Learn"],
+    now:"<b>Next:</b> press 1 for the reliability loop, 2 for the guardrails." }
+];
+
+let view = "intro";
+let dim = 1;
+let sel = null;   // index in current view
+const NS = "http://www.w3.org/2000/svg";
+const panel = document.getElementById("panel");
+function el(tag, attrs, parent){ const e=document.createElementNS(NS,tag); for(const k in attrs) e.setAttribute(k,attrs[k]); if(parent) parent.appendChild(e); return e; }
+function activate(g, fn){ g.addEventListener("click",fn); g.addEventListener("keydown",e=>{ if(e.key==="Enter"||e.key===" "){e.preventDefault();fn();} }); }
+
+const nodesG = document.getElementById("nodes");
+NODES.forEach((n,i)=>{
+  const g = el("g",{class:"node",tabindex:"0",role:"button","aria-label":n.label},nodesG);
+  el("circle",{class:"c",cx:n.x,cy:n.y,r:n.act?80:72},g);
+  el("text",{class:"num",x:n.x,y:n.y-14},g).textContent = n.n;
+  el("text",{class:"lbl",x:n.x,y:n.y+18},g).textContent = n.label;
+  const tg = el("g",{class:"tag"},g);
+  const off = n.act?90:82;
+  el("rect",{x:n.x-78,y:n.y+off,width:156,height:32,rx:15,ry:15},tg);
+  n._tt = el("text",{x:n.x,y:n.y+off+22},tg);
+  n._g=g; n._tag=tg;
+  activate(g,()=>select(i));
+});
+
+const layersG = document.getElementById("layers");
+const CY = 340;
+LAYERS.forEach((L,i)=>{
+  const g = el("g",{class:"layer"+(L.core?" core":""),tabindex:"0",role:"button","aria-label":L.label},layersG);
+  el("circle",{cx:400,cy:CY,r:L.r,fill:L.fill||"#3d2c00"},g);
+  el("text",{x:400,y:L.core?CY+9:CY-L.r+36},g).textContent = L.label;
+  L._g=g;
+  activate(g,()=>select(i));
+});
+
+const blocksG = document.getElementById("blocks");
+BLOCKS.forEach((b,i)=>{
+  const g = el("g",{class:"blk",tabindex:"0",role:"button","aria-label":b.t},blocksG);
+  el("rect",{x:70,y:b.y,width:660,height:125,rx:22,ry:22,stroke:b.color},g);
+  const tx = b.ms ? 172 : 104;
+  if(b.ms){ const m=el("g",{transform:"translate(102,"+(b.y+40)+") scale(2.1)"},g);
+    [["0","0","#f25022"],["11","0","#7fba00"],["0","11","#00a4ef"],["11","11","#ffb900"]].forEach(q=>el("rect",{x:q[0],y:q[1],width:10,height:10,fill:q[2],stroke:"none"},m)); }
+  el("text",{class:"kick",x:tx,y:b.y+36},g).textContent=b.kick;
+  el("text",{class:"bt",x:tx,y:b.y+76},g).textContent=b.t;
+  el("text",{class:"bs",x:tx,y:b.y+106},g).textContent=b.s;
+  if(i<BLOCKS.length-1) el("path",{class:"chev",d:"M380 "+(b.y+136)+" L400 "+(b.y+152)+" L420 "+(b.y+136)},blocksG);
+  b._g=g;
+  activate(g,()=>select(i));
+});
+
+const stepsEl = document.getElementById("steps");
+const bar = stepsEl.querySelector(".bar");
+DIM.forEach((d,i)=>{
+  const b=document.createElement("button"); b.type="button"; b.className="step";
+  b.innerHTML='<b>'+d.name+'</b><span>'+d.sub+'</span>';
+  b.addEventListener("click",()=>{dim=i;render();});
+  stepsEl.insertBefore(b,bar); d._b=b;
+});
+
+function list(items){ return '<ul>'+items.map(x=>'<li>'+x+'</li>').join('')+'</ul>'; }
+function nowLine(t){ return '<div class="now"><b>Dimmer: '+DIM[dim].name+'.</b> '+t+'</div>'; }
+
+function overviewLoop(){
+  return '<div class="eyebrow">In one minute</div>'+
+    '<h2>An AI operations teammate for your production systems</h2>'+
+    '<p class="lead">It watches production, finds the root cause in minutes, and either restores service or hands a permanent fix to GitHub, within guardrails you set.</p>'+
+    list(["<b>Less downtime:</b> faster detection and diagnosis","<b>Less toil:</b> routine fixes become approved runbooks","<b>Knowledge kept:</b> every incident teaches the next one","<b>Works across your estate:</b> Azure, on-premises and your existing tools"])+
+    nowLine(DIM[dim].sub+'. Set per incident type, and reversible in minutes.');
+}
+function overviewIntro(){
+  return '<div class="eyebrow">Start here</div>'+
+    '<h2>SRE stands for Site Reliability Engineering</h2>'+
+    '<p class="lead">Treating operations as an engineering problem: reliability is designed, measured and continuously improved.</p>'+
+    list(["<b>Well-Architected Framework:</b> defines what a reliable workload looks like","<b>SRE practice:</b> how teams achieve it every day","<b>Azure SRE Agent:</b> an AI teammate that runs that practice with you"])+
+    '<div class="now"><b>One line:</b> the framework sets the standard, SRE is the practice, the agent does the daily work.</div>';
+}
+function overviewGuard(){
+  return '<div class="eyebrow">Guardrails · defence in depth</div>'+
+    '<h2>Layer by layer, with a human at the centre</h2>'+
+    '<p class="lead">Every action the agent attempts has to pass each layer. No single control carries the whole load.</p>'+
+    list(["<b>Network:</b> runs inside your boundary","<b>Identity:</b> its own identity, least privilege","<b>Data:</b> stored in the agent’s region","<b>Tools:</b> only what you allow","<b>Approvals:</b> Review or Autonomous, per incident type"])+
+    '<div class="now"><b>At the centre:</b> humans set every layer and can take back control at any time.</div>';
+}
+
+function render(){
+  document.getElementById("introSvg").classList.toggle("hidden", view!=="intro");
+  document.querySelector(".dimmer").classList.toggle("hidden", view!=="loop");
+  BLOCKS.forEach((b,i)=> b._g.classList.toggle("active", view==="intro" && sel===i));
+  document.getElementById("loopSvg").classList.toggle("hidden", view!=="loop");
+  document.getElementById("guardSvg").classList.toggle("hidden", view!=="guard");
+  document.getElementById("tabLoop").classList.toggle("active", view==="loop");
+  document.getElementById("tabGuard").classList.toggle("active", view==="guard");
+  NODES.forEach((n,i)=>{ const t=n.tags[dim]; n._tag.setAttribute("class","tag "+t); n._tt.textContent=TAGTXT[t];
+    n._g.classList.toggle("active", view==="loop" && sel===i); });
+  LAYERS.forEach((L,i)=> L._g.classList.toggle("active", view==="guard" && sel===i));
+  DIM.forEach((d,i)=> d._b.classList.toggle("active", i===dim));
+  let h;
+  if(view==="intro"){
+    if(sel===null) h=overviewIntro();
+    else { const b=BLOCKS[sel];
+      h='<div class="eyebrow">'+b.eyebrow+'</div><h2>'+b.h+'</h2><p class="lead">'+b.lead+'</p>'+list(b.items)+'<div class="now">'+b.now+'</div>'; }
+  } else if(view==="loop"){
+    if(sel===null) h=overviewLoop();
+    else { const n=NODES[sel];
+      h='<div class="eyebrow">'+n.eyebrow+'</div><h2>'+n.title+'</h2>'+
+        (n.act ? ACT_HTML : '<p class="lead">'+n.lead+'</p>'+list(n.items))+nowLine(n.now[dim]); }
+  } else {
+    if(sel===null) h=overviewGuard();
+    else { const L=LAYERS[sel];
+      h='<div class="eyebrow">'+L.eyebrow+'</div><h2>'+L.h+'</h2><p class="lead">'+L.lead+'</p>'+list(L.items)+
+        '<div class="now"><b>Humans</b> own this layer and can tighten it at any time.</div>'; }
+  }
+  panel.innerHTML=h;
+  panel.classList.remove("fade"); void panel.offsetWidth; panel.classList.add("fade");
+}
+
+function select(i){ sel = (sel===i) ? null : i; render(); }
+function setView(v){ if(view!==v){ view=v; sel=null; render(); } }
+const home=document.getElementById("home");
+home.addEventListener("click",()=>setView("intro"));
+home.addEventListener("keydown",e=>{ if(e.key==="Enter"||e.key===" "){e.preventDefault();setView("intro");} });
+document.getElementById("tabLoop").addEventListener("click",()=>setView("loop"));
+document.getElementById("tabGuard").addEventListener("click",()=>setView("guard"));
+
+document.addEventListener("keydown",e=>{
+  const k=e.key;
+  const count = view==="intro" ? BLOCKS.length : view==="loop" ? NODES.length : LAYERS.length;
+  if(k==="ArrowRight"||k==="ArrowLeft"){ e.preventDefault();
+    let i = sel===null ? -1 : sel;
+    i = k==="ArrowRight" ? (i+1)%count : (i<=0 ? count-1 : i-1);
+    sel=i; render(); }
+  else if(k==="ArrowUp" && view==="loop"){ e.preventDefault(); dim=Math.max(0,dim-1); render(); }
+  else if(k==="ArrowDown" && view==="loop"){ e.preventDefault(); dim=Math.min(DIM.length-1,dim+1); render(); }
+  else if(k==="0"||k==="Home"){ setView("intro"); }
+  else if(k==="1"){ setView("loop"); }
+  else if(k==="2"||k==="g"||k==="G"){ setView("guard"); }
+  else if(k==="Escape"){ sel=null; render(); }
+  else if(k==="f"||k==="F"){ if(!document.fullscreenElement){ if(document.documentElement.requestFullscreen) document.documentElement.requestFullscreen(); } else document.exitFullscreen(); }
+});
+
+render();
+</script>
+</body>
+</html>
