@@ -39,7 +39,7 @@ function floor(checkout) {
     person: () => ({node: {remove() {}}}), lanes: [112, 186, 251],
     fetch: async (url, opts) => {
       const body = JSON.parse(opts.body);
-      posts.push({url, body});
+      posts.push({url, body, at: now});
       return checkout(body);
     }
   });
@@ -67,6 +67,20 @@ function floor(checkout) {
 
 const ok = body => ({ok: true, json: () => ({...body, transactionId: "test", priceRoute: "primary"})});
 
+test("both stores receive a steady stream at the original average rate", async () => {
+  const f = floor(ok);
+  f.element("start").onclick();
+  await f.tick(24);
+  for (const store of ["NL-401", "BE-102"]) {
+    const times = f.posts.filter(p => p.body.store === store).map(p => p.at);
+    assert.ok(times.length >= 19 && times.length <= 20);
+    for (let i = 1; i < times.length; i++) {
+      assert.ok(times[i] - times[i - 1] >= 1200 && times[i] - times[i - 1] <= 1300,
+        "arrivals remain evenly spaced without waves or catch-up bursts");
+    }
+  }
+});
+
 test("a kiosk releases on receipt and excludes queue time from successful round-trips", async () => {
   const pending = [];
   const f = floor(body => body.country === "BE"
@@ -75,15 +89,15 @@ test("a kiosk releases on receipt and excludes queue time from successful round-
   for (let frame = 0; !pending.length && frame < 30; frame++) await f.tick(.1);
   assert.equal(pending.length, 1);
   const first = f.store.lane[0].p;
-  await f.tick(2);
-  assert.equal(f.store.timers[0].textContent, "2.00 s");
+  await f.tick(4);
+  assert.equal(f.store.timers[0].textContent, "4.00 s");
   pending[0]();
   await new Promise(resolve => setImmediate(resolve));
   await f.tick(.1);
   assert.equal(f.store.out[0].p, first);
   assert.equal(f.store.timers[0].textContent, "");
-  assert.equal(f.store.last.textContent, "2.00 s");
-  assert.equal(f.store.average.textContent, "2.00 s");
+  assert.equal(f.store.last.textContent, "4.00 s");
+  assert.equal(f.store.average.textContent, "4.00 s");
   await f.tick(.1);
   assert.ok(parseFloat(f.store.queueAverage.textContent) > 0);
   f.element("end").onclick();

@@ -58,10 +58,10 @@ The site opens on the **Store floor**. It has no simulated slowdown; slow
 Belgian checkouts appear only after the fault pull request is merged. In one
 presenter tab, select **Start live run**. Utrecht (`NL-401`) and
 Antwerp South (`BE-102`) each have three kiosks and room for twelve waiting
-shoppers. Both stores receive waves of nine shoppers over about four seconds
-every 10.8 seconds. Healthy stores should keep up; watch for three shoppers
-still in line in Antwerp as Utrecht clears near the end of a rush.
-This is a rehearsal target, not a live-verified guarantee.
+shoppers. Both stores receive a steady stream of approximately one shopper
+every 1.2 seconds. Healthy stores should keep up; when the Belgian route is
+slow, compare its checkout timers with Utrecht. A persistent queue is not
+guaranteed at this arrival rate.
 
 Each kiosk timer runs from submission to receipt, with no extra dwell.
 **Last checkout** and **Avg checkout** measure successful browser round-trips,
