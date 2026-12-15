@@ -3,6 +3,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent $PSScriptRoot
 . (Join-Path $repository 'scripts\checkout\Checkout.Sre.ps1')
+. (Join-Path $repository 'scripts\checkout\Checkout.Readiness.ps1')
 function Assert-True {
     param([bool]$Condition, [string]$Message)
     if (-not $Condition) { throw $Message }
@@ -19,6 +20,7 @@ $subscription = '11111111-1111-1111-1111-111111111111'
 $groupName = 'rg-retailxgh-checkout-demo01-swedencentral'
 $groupId = "/subscriptions/$subscription/resourceGroups/$groupName"
 $customAgentName = 'retailxgh-checkout-demo01'
+$EnvironmentName = 'demo01'
 $statePath = 'mock-only'
 $token = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
 $identity = "$groupId/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-retailxgh-checkout-demo01-sre"
@@ -32,11 +34,13 @@ $tools = @('github_list_issues', 'github_issue_read', 'github_issue_write')
 $state = @{
     schemaVersion = 2; scenario = 'retailx-github-copilot'; subscriptionId = $subscription; resourceGroupName = $groupName
     environmentName = 'demo01'; location = 'swedencentral'; ownerToken = $token
-    activeFault = $null; pendingArcCommand = $null; pendingSre = $null; sreConfigured = $false
+    activeFault = $null; pendingArcCommand = $null; pendingSre = $null; sreConfigured = $false; enableArc = $true
     outputs = @{ resourceGroupId = $groupId; agentId = $agentId; sreIdentityId = $identity
         srePrincipalId = $actionPrincipal; sreSystemPrincipalId = $systemPrincipal
         workspaceId = $workspace; workspaceCustomerId = '44444444-4444-4444-4444-444444444444'
-        alertRuleId = $alertId; alertRuleName = $alertName; webAppName = 'checkout-test' }
+        alertRuleId = $alertId; alertRuleName = $alertName; webAppName = 'app-rxgh-checkout-demo01-abc123'
+        arcMachineId = "$groupId/providers/Microsoft.HybridCompute/machines/arc-rxgh-erp-demo01"
+        serviceAlertRuleId = "$groupId/providers/Microsoft.Insights/scheduledQueryRules/alert-rxgh-checkout-service-demo01" }
 }
 $script:agent = @{ id = $agentId; tags = @{ ownerToken = $token; demo = 'retailx-github-copilot'; managedBy = 'invoke-retailxgh-checkout'; environmentId = 'demo01' }
     properties = @{ actionConfiguration = @{ mode = 'Review'; accessLevel = 'Low'; identity = $identity }
@@ -49,6 +53,8 @@ $script:workspace = @{ id = $workspace; tags = $script:alert.tags
 $script:store = @{}
 $script:writes = 0
 $script:throwAfterWrite = $false
+$script:failReadinessPath = ''
+$script:readinessAllows = @()
 $script:roleDrift = $false
 $script:monitoringContributorPrincipal = $null
 $script:monitoringContributorAtGroup = $false
@@ -87,11 +93,17 @@ function Invoke-Az {
     throw 'Unexpected Azure call.'
 }
 function Invoke-SreRequest {
-    param($Connection, $Method, $Path, $Body, [switch]$AllowMissing, [switch]$RawResponse, $IfMatch)
+    param($Connection, $Method, $Path, $Body, [switch]$AllowMissing, [switch]$RawResponse, $IfMatch, [switch]$IfNoneMatch)
     if ($Method -ceq 'PUT') {
+        if ($Path -clike '*-readiness' -and -not $IfNoneMatch) { throw 'Readiness creation was not conditional.' }
         $script:writes++
+        if ($IfNoneMatch -and $script:store.ContainsKey($Path)) { throw 'Precondition failed.' }
         $script:store[$Path] = $Body | ConvertTo-Json -Depth 50 | ConvertFrom-Json -AsHashtable
-        if ($script:throwAfterWrite) { throw 'Simulated unknown write outcome.' }
+        if ($Path -clike '/api/v2/extendedAgent/scheduledtasks/*') {
+            $script:store[$Path].properties.status = 'Active'
+            $script:store[$Path].properties.agentMode = 'review'
+        }
+        if ($script:throwAfterWrite -or $Path -ceq $script:failReadinessPath) { throw 'Simulated unknown write outcome.' }
         return @{}
     }
     if ($Path -ceq '/api/v2/extendedAgent/hooks') { return @{ value = $script:hooks } }
@@ -99,6 +111,11 @@ function Invoke-SreRequest {
     if ($Path -cmatch '^/api/v1/threads/[0-9a-f-]+/messages$') { return $script:threadMessages }
     if ($Path -cmatch '^/api/v2/threads/[0-9a-f-]+/permissions$') { return $script:threadPermissions }
     if ($Path -ceq "/api/v2/extendedAgent/$customAgentName/permissions") { return @{ allow = @() } }
+    if ($Path -ceq "/api/v2/extendedAgent/$customAgentName-readiness/permissions") { return @{ allow = $script:readinessAllows } }
+    if ($Path -ceq '/api/v2/extendedAgent/scheduledtasks') {
+        return @{ value = @($script:store.Keys | Where-Object { $_ -clike '/api/v2/extendedAgent/scheduledtasks/*' } |
+                ForEach-Object { $script:store[$_] }) }
+    }
     if ($Path -ceq '/api/v2/incidentManagement/checkConnectivityDetailed') { return @{ success = $true; incidentType = 'AzMonitor' } }
     $current = if ($script:store.ContainsKey($Path)) { $script:store[$Path] } else { $null }
     if ($RawResponse) {
@@ -144,9 +161,71 @@ Assert-Throws { Assert-CheckoutSreIdle @{} } 'Unexpected hook accepted.' 'Unexpe
 $script:hooks = @()
 $result = Invoke-CheckoutConfigureSre $state 'owner/repo' $tools
 Assert-True ($result.Status -ceq 'SRE configuration verified' -and $state.sreConfigured) 'Configuration did not complete.'
-Assert-True ($script:writes -eq 3) 'Expected exactly three configuration writes.'
+Assert-True ($script:writes -eq 5) 'Expected three SRE and two readiness configuration writes.'
 $verified = Assert-CheckoutSreReady $state
 Assert-True ($verified.Ready -eq $true -and $verified.AlertRuleId -ceq $alertId) 'Fresh verification failed.'
+$readiness = Get-CheckoutReadinessSpec $state
+Assert-True ($readiness.schedule -ceq '0 5 * * *' -and $readiness.instruction -notmatch 'changeRef.*not `baseline`' -and
+    $readiness.instruction -match 'select RunAzCliReadCommands directly' -and
+    $readiness.instruction -match 'Never create or update GitHub issues' -and
+    $readiness.instruction -notmatch 'GitHub issue operations may write') 'Readiness schedule or safety guidance is incorrect.'
+$readinessTaskPath = "/api/v2/extendedAgent/scheduledtasks/$customAgentName-readiness"
+$readinessAgentPath = "/api/v2/extendedAgent/agents/$customAgentName-readiness"
+$script:store[$readinessTaskPath].properties.status = 'Paused'
+Assert-Throws { Assert-CheckoutSreReady $state } 'Paused readiness task was accepted.'
+$script:store[$readinessTaskPath].properties.status = 'Active'
+$script:store[$readinessTaskPath].properties.notificationChannel = @{ type = 'unexpected' }
+Assert-Throws { Assert-CheckoutSreReady $state } 'Unexpected readiness notification was accepted.'
+$script:store[$readinessTaskPath].properties.notificationChannel = $null
+$script:store[$readinessAgentPath].properties.mcpTools = @('github_issue_write')
+Assert-Throws { Assert-CheckoutSreReady $state } 'Readiness agent with GitHub access was accepted.'
+$script:store[$readinessAgentPath].properties.mcpTools = @()
+$script:store[$readinessAgentPath].properties.tools = @($readiness.tools | Sort-Object -Descending)
+$before = $script:writes
+Set-CheckoutReadinessAutomation -State $state -Connection @{}
+Assert-True ($script:writes -eq $before) 'Verified readiness configuration was rewritten.'
+$state.readinessOwned.task = $false
+Assert-Throws { Set-CheckoutReadinessAutomation -State $state -Connection @{} } 'Unowned task was adopted.'
+Assert-True ($script:writes -eq $before) 'Unowned task was overwritten.'
+$state.readinessOwned.task = $true
+foreach ($failedPath in @($readinessAgentPath, $readinessTaskPath)) {
+    $script:store.Remove($readinessAgentPath)
+    $script:store.Remove($readinessTaskPath)
+    $state.readinessOwned = @{}
+    $script:failReadinessPath = $failedPath
+    Assert-Throws { Set-CheckoutReadinessAutomation -State $state -Connection @{} } 'Unknown readiness write was accepted.'
+    $writesAtFailure = $script:writes
+    Assert-True ($state.pendingSre.path -ceq $failedPath) 'Unknown readiness write was not journaled.'
+    Assert-Throws { Set-CheckoutReadinessAutomation -State $state -Connection @{} } 'Unknown readiness write was replayed.'
+    Assert-True ($script:writes -eq $writesAtFailure) 'Pending readiness write was submitted twice.'
+    $script:failReadinessPath = ''
+    $receipt = $script:store[$failedPath]
+    $script:store.Remove($failedPath)
+    Assert-Throws { Complete-CheckoutSreObservation $state } 'Missing readiness outcome was accepted.'
+    Assert-True ($state.pendingSre -and $script:writes -eq $writesAtFailure) 'Unobserved readiness write was discarded or replayed.'
+    $script:store[$failedPath] = $receipt
+    $null = Complete-CheckoutSreObservation $state
+    Assert-True ($script:writes -eq $writesAtFailure -and -not $state.pendingSre) 'Readiness observation wrote or failed to settle.'
+    Set-CheckoutReadinessAutomation -State $state -Connection @{}
+}
+$manualPath = '/api/v2/extendedAgent/scheduledtasks/manual'
+$script:store[$manualPath] = @{ name = 'Retailx daily health check'; properties = @{ agent = 'retailx-checkout-daily-health' } }
+$before = $script:writes
+Assert-Throws { Set-CheckoutReadinessAutomation -State $state -Connection @{} } 'Manual duplicate task was accepted.'
+Assert-True ($script:writes -eq $before) 'Duplicate task check submitted a write.'
+$script:store.Remove($manualPath)
+$script:store.Remove($readinessTaskPath)
+$state.readinessOwned.task = $false
+$script:readinessAllows = @('github_issue_write')
+$before = $script:writes
+Assert-Throws { Set-CheckoutReadinessAutomation -State $state -Connection @{} } 'Unsafe agent was scheduled.'
+Assert-True ($script:writes -eq $before -and -not $script:store.ContainsKey($readinessTaskPath)) 'An unsafe agent received a task.'
+$script:readinessAllows = @()
+Set-CheckoutReadinessAutomation -State $state -Connection @{}
+$savedArc = $state.outputs.arcMachineId
+$state.outputs.arcMachineId = '/outside/owned/environment'
+Assert-Throws { Get-CheckoutReadinessSpec $state } 'Invalid readiness resource binding was accepted.'
+$state.outputs.arcMachineId = $savedArc
 $policy = $script:store['/api/v2/agent/settings/global'].permissions
 Assert-True ($policy.ask.Count -eq 0 -and $policy.allow.Count -eq 3 -and
     'RunAzCliWriteCommands' -cin $policy.deny -and 'RunAzCliWriteCommands' -cnotin $policy.allow) 'Unsafe policy.'
@@ -202,6 +281,7 @@ $script:workspace.properties.customerId = $state.outputs.workspaceCustomerId
 
 $script:store.Clear()
 $script:writes = 0
+$state.readinessOwned = $null
 $script:throwAfterWrite = $true
 $state.sreConfigured = $false
 Assert-Throws { Invoke-CheckoutConfigureSre $state 'owner/repo' $tools } 'Unknown write did not stop.'

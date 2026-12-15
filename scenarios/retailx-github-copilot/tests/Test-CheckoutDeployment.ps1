@@ -751,11 +751,24 @@ function Invoke-Az {
 }
 $sreConnection = @{ endpoint = 'synthetic-sre' }
 function Get-CheckoutSafeSreConnection { param($State) return $sreConnection }
+$script:idleBlocked = $true
+$script:incidentConnection = $null
+function Assert-CheckoutSreIdle {
+    param($Connection)
+    $script:idleConnection = $Connection
+    if ($script:idleBlocked) { throw 'Synthetic active scheduled run.' }
+}
 function Assert-CheckoutIncidentsSettled {
     param($State, $Connection)
     $script:incidentConnection = $Connection
     throw 'Synthetic stop after the incident check.'
 }
+$failure = $null
+try { Invoke-Down } catch { $failure = $_ }
+Assert-Test ($failure.Exception.Message -like '*active scheduled run*' -and
+    [object]::ReferenceEquals($script:idleConnection, $sreConnection) -and -not $script:incidentConnection) `
+    'Down must stop before cleanup while a scheduled SRE run is active.'
+$script:idleBlocked = $false
 $failure = $null
 try { Invoke-Down } catch { $failure = $_ }
 Assert-Test ($failure.Exception.Message -like '*Synthetic stop*' -and
