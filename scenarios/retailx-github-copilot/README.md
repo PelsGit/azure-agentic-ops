@@ -114,6 +114,20 @@ $tools = @('<prefix>list_issues', '<prefix>issue_read', '<prefix>issue_write') #
 & $demo Ready -SubscriptionId $sub -EnvironmentName $environment
 ```
 
+`ConfigureSre` also creates a dedicated read-only daily readiness agent and
+scheduled task for 05:00 UTC in Review mode. It reports checkout latency,
+routes, dependencies, alert coverage and Arc health in its SRE conversation;
+it does not repair Azure or create GitHub issues. UTC remains fixed when local
+clocks change. `VerifySre` checks its configuration; a useful report still
+requires fresh telemetry and a successful scheduled run.
+
+Configuration uses the preview SRE data-plane API. Writes are journaled:
+if an outcome is unknown, run `ObserveSre` and retain the ownership state;
+do not replay the write. Existing unowned readiness resources are not adopted.
+An earlier manually configured `Retailx daily health check` must be reconciled
+before configuring the managed one, to avoid duplicate daily runs. The managed
+configuration is covered by offline tests but has not yet been live-verified.
+
 `Ready` must report `ready=True` before presenting. Then follow the
 [presenter guide](docs/presenter-guide.md). The
 [GitHub setup checklist](docs/github-setup.md) lists the one-time repository

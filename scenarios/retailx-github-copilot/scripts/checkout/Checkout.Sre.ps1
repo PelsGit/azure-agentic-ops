@@ -234,12 +234,22 @@ function Complete-CheckoutSreObservation {
     if (-not $pending) { return [pscustomobject]@{ status = 'NoPendingSreOperation' } }
     $allowed = @('/api/v2/agent/settings/global', "/api/v2/extendedAgent/agents/$customAgentName",
         "/api/v2/incidentManagement/incidentFilters/$customAgentName")
-    if ($pending.kind -cne 'configuration' -or $pending.path -cnotin $allowed -or
-        $pending.expected -isnot [System.Collections.IDictionary]) { throw 'Unexpected SRE journal entry; preserve it.' }
+    $readinessPaths = @{ agent = "/api/v2/extendedAgent/agents/$customAgentName-readiness"
+        task = "/api/v2/extendedAgent/scheduledtasks/$customAgentName-readiness" }
+    $valid = ($pending.kind -ceq 'configuration' -and $pending.path -cin $allowed) -or
+        ($pending.kind -ceq 'readiness' -and $pending.component -cin @('agent', 'task') -and
+            $pending.path -ceq $readinessPaths[$pending.component])
+    if (-not $valid -or $pending.expected -isnot [System.Collections.IDictionary]) {
+        throw 'Unexpected SRE journal entry; preserve it.'
+    }
     $connection = Get-CheckoutSafeSreConnection $State
     $actual = Invoke-SreRequest $connection GET $pending.path -AllowMissing
     if (-not (Test-CheckoutSreExpected $actual $pending.expected)) {
         throw 'Pending SRE write not observed. Preserve state and inspect the original operation; do not replay.'
+    }
+    if ($pending.kind -ceq 'readiness') {
+        if (-not $State['readinessOwned']) { $State.readinessOwned = @{} }
+        $State.readinessOwned[$pending.component] = $true
     }
     $State.pendingSre = $null
     Save-RetailState $State $statePath
@@ -430,6 +440,12 @@ function Assert-CheckoutSreReady {
     if ($connectivity.success -ne $true -or $connectivity.incidentType -cne 'AzMonitor') {
         throw 'Azure Monitor SRE intake is not connected.'
     }
+    if (-not $State['readinessOwned'] -or $State.readinessOwned['agent'] -ne $true -or
+        $State.readinessOwned['task'] -ne $true) {
+        throw 'Daily readiness automation is not owned by this deployment; run ConfigureSre.'
+    }
+    $readinessDrift = Get-CheckoutReadinessDrift $State $connection
+    if ($readinessDrift.Count) { throw "Daily readiness verification failed: $($readinessDrift -join ' ')" }
     return [pscustomobject]@{ Ready = $true; Agent = $customAgentName; AlertRuleId = $State.outputs.alertRuleId
         Status = 'Configuration verified; actual alert delivery and incident evidence require live rehearsal.' }
 }
@@ -446,6 +462,7 @@ function Invoke-CheckoutConfigureSre {
     Assert-CheckoutSreAlert $State
     Assert-CheckoutMcpProfile $State $IssueTools
     Assert-CheckoutSreIdle $connection
+    Assert-CheckoutReadinessNoConflict -State $State -Connection $connection
     $State.githubFollowUp = @{ repository = $IssueRepository; tools = @($IssueTools) }
     $State.sreConfigured = $false
     Save-RetailState $State $statePath
@@ -453,6 +470,7 @@ function Invoke-CheckoutConfigureSre {
     Set-CheckoutApprovalPolicy -State $State -Connection $connection -IssueTools $IssueTools
     Invoke-CheckoutSreWrite $State $connection "/api/v2/extendedAgent/agents/$customAgentName" $spec.investigator
     Invoke-CheckoutSreWrite $State $connection "/api/v2/incidentManagement/incidentFilters/$customAgentName" $spec.plan
+    Set-CheckoutReadinessAutomation -State $State -Connection $connection
     $null = Assert-CheckoutSreReady $State -DuringConfiguration
     $State.sreConfigured = $true
     Save-RetailState $State $statePath

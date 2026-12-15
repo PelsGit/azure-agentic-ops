@@ -93,6 +93,7 @@ function Invoke-TokenRequest {
         [switch]$AllowMissing,
         [switch]$RawResponse,
         [string]$IfMatch,
+        [switch]$IfNoneMatch,
         [guid]$ClientRequestId = [guid]::Empty
     )
     $credentials = Invoke-Az @('account', 'get-access-token', '--resource', $Resource)
@@ -101,9 +102,10 @@ function Invoke-TokenRequest {
     $request = @{ Uri = $Uri; Method = $Method; Authentication = 'Bearer'; Token = $token
         MaximumRedirection = 0; TimeoutSec = 120; SkipHttpErrorCheck = $true }
     if ($null -ne $Body) { $request.ContentType = 'application/json'; $request.Body = $Body | ConvertTo-Json -Depth 30 -Compress }
-    if ($IfMatch -or $ClientRequestId -ne [guid]::Empty) {
+    if ($IfMatch -or $IfNoneMatch -or $ClientRequestId -ne [guid]::Empty) {
         $request.Headers = @{}
         if ($IfMatch) { $request.Headers['If-Match'] = $IfMatch }
+        if ($IfNoneMatch) { $request.Headers['If-None-Match'] = '*' }
         if ($ClientRequestId -ne [guid]::Empty) {
             $request.Headers['x-ms-client-request-id'] = $ClientRequestId.ToString()
             $request.Headers['x-ms-return-client-request-id'] = 'true'
@@ -168,10 +170,10 @@ function Get-SreConnection {
 
 function Invoke-SreRequest {
     param([hashtable]$Connection, [string]$Method, [string]$Path, [hashtable]$Body,
-        [switch]$AllowMissing, [switch]$RawResponse, [string]$IfMatch)
+        [switch]$AllowMissing, [switch]$RawResponse, [string]$IfMatch, [switch]$IfNoneMatch)
     if (-not $Path.StartsWith('/api/', [StringComparison]::Ordinal) -or $Path.Contains('..')) { throw 'Unexpected SRE API path.' }
     Invoke-TokenRequest -Resource 'https://azuresre.dev' -Uri "$($Connection.endpoint)$Path" -Method $Method `
-        -Body $Body -AllowMissing:$AllowMissing -RawResponse:$RawResponse -IfMatch $IfMatch
+        -Body $Body -AllowMissing:$AllowMissing -RawResponse:$RawResponse -IfMatch $IfMatch -IfNoneMatch:$IfNoneMatch
 }
 
 function Publish-Frontend {
@@ -445,8 +447,10 @@ function Invoke-Down {
         }
     }
     if ($state.schemaVersion -eq 2) { Restore-CheckoutCleanupOutputs $state }
-    if ($exists -and $state['sreConfigured']) {
-        Assert-CheckoutIncidentsSettled $state -Connection (Get-CheckoutSafeSreConnection $state)
+    if ($exists -and ($state['sreConfigured'] -or ($state['readinessOwned'] -and $state.readinessOwned['task']))) {
+        $connection = Get-CheckoutSafeSreConnection $state
+        Assert-CheckoutSreIdle $connection
+        Assert-CheckoutIncidentsSettled $state -Connection $connection
     }
     Assert-CheckoutSreSubscriptionIsolation $state
     if ($state.schemaVersion -eq 2 -and $state.enableArc) { Remove-CheckoutArcRole $state }
