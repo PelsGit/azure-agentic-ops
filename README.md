@@ -4,6 +4,10 @@ Reusable, named demos of Azure agentic operations for different customer
 conversations. Each scenario owns its application, infrastructure, lifecycle,
 tests and presenter material; only proven common utilities are shared.
 
+## Interactive presentation
+
+Explore the [Azure SRE Agent reliability loop](https://pelsgit.github.io/azure-agentic-ops/sre-agent-reliability-loop.html).
+
 ## Scenarios
 
 | Demo | Best fit | Start here |
