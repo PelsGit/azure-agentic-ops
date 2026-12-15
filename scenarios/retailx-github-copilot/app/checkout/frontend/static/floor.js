@@ -1,12 +1,12 @@
 "use strict";
 // The deadline and paced arrivals bound a forgotten run.
-const MAX_SECONDS = 3600, QUEUE_LIMIT = 12, ARRIVAL_INTERVAL_SECONDS = 1.2;
+const MAX_SECONDS = 3600, QUEUE_LIMIT = 12, ARRIVAL_INTERVAL_SECONDS = .5;
 const positions = Array.from({length: QUEUE_LIMIT}, (_, i) => {
   const row = Math.floor(i / 4), column = i % 4;
   return [75 + 49 * (row === 1 ? column : 3 - column), 142 + 30 * row];
 });
 const seconds = ms => (ms / 1000).toFixed(2) + " s";
-const totals = () => ({wait: 0, served: 0, checkout: 0, completed: 0});
+const totals = () => ({wait: 0, served: 0, checkout: 0, completed: 0, offered: 0, overflow: 0});
 const stores = infos.map(([country, , code]) => {
   const el = $(country);
   return {
@@ -14,7 +14,8 @@ const stores = infos.map(([country, , code]) => {
     lights: [...el.querySelectorAll("[data-light]")], wait: el.querySelector("[data-wait]"),
     timers: [...el.querySelectorAll("[data-timer]")], totals: totals(),
     queueAverage: el.querySelector("[data-queue-average]"), average: el.querySelector("[data-average]"),
-    last: el.querySelector("[data-last]"), queue: [], lane: [null, null, null], out: [], blocked: false
+    last: el.querySelector("[data-last]"), overflow: el.querySelector("[data-overflow]"),
+    queue: [], lane: [null, null, null], out: [], blocked: false
   };
 });
 let clock = 0, arrival = 0, paused = false, started = false, ended = false;
@@ -80,11 +81,17 @@ function step(dt) {
   if (started && !ended && expired()) {
     endRun("Safety stop after 60 minutes.");
   }
-  const arriving = clock >= arrival;
+  const arriving = clock + 1e-9 >= arrival;
   if (arriving) arrival = clock + ARRIVAL_INTERVAL_SECONDS;
   for (const s of stores) {
-    if (arriving && canSend(s) && s.queue.length < QUEUE_LIMIT) {
-      s.queue.push({...person(s), slot: QUEUE_LIMIT, waited: 0});
+    if (arriving && canSend(s)) {
+      s.totals.offered++;
+      if (s.queue.length < QUEUE_LIMIT) {
+        s.queue.push({...person(s), slot: QUEUE_LIMIT, waited: 0});
+      } else {
+        s.totals.overflow++;
+        s.overflow.textContent = String(s.totals.overflow);
+      }
     }
     // Visit each bend even when several kiosks become free in one frame.
     s.queue.forEach((p, i) => {
@@ -93,16 +100,20 @@ function step(dt) {
       } else if (canSend(s)) p.waited += dt;
     });
     for (let i = 0; i < lanes.length; i++) {
+      let assigned = false;
       if (!s.lane[i] && s.queue[0]?.slot === 0 && canSend(s)) {
         const p = s.queue.shift();
         s.totals.wait += p.waited;
         s.totals.served++;
         s.queueAverage.textContent = seconds(1000 * s.totals.wait / s.totals.served);
-        s.lane[i] = {p, sent: false};
+        s.lane[i] = {p, sent: false, approach: false};
+        assigned = true;
       }
       const lane = s.lane[i];
       let light = "#a5bba7", timer = "";
-      if (lane && move(lane.p, 315, lanes[i], dt)) {
+      // Leave the rail opening before turning down the unobstructed kiosk aisle.
+      if (lane && !assigned && !lane.approach) lane.approach = move(lane.p, 284, 142, dt);
+      else if (lane && !assigned && move(lane.p, 315, lanes[i], dt)) {
         if (!lane.sent && canSend(s)) {
           void submit(s, lane);
         }
@@ -139,7 +150,7 @@ function resetFloor() {
     s.totals = totals();
     s.timers.forEach(timer => { timer.textContent = ""; });
     s.last.textContent = s.queueAverage.textContent = s.average.textContent = "—";
-    s.wait.textContent = "0";
+    s.wait.textContent = s.overflow.textContent = "0";
     badge(s, "No observation");
   }
   paused = ended = false;
@@ -152,7 +163,7 @@ $("start").onclick = () => {
   started = true;
   deadline = performance.now() + MAX_SECONDS * 1000;
   wallDeadline = Date.now() + MAX_SECONDS * 1000;
-  $("story").textContent = "Live run started. Both stores receive the same paced arrivals.";
+  $("story").textContent = "Live run started. Each store receives one shopper every 0.5 seconds; full lines turn new arrivals away.";
   controls();
 };
 $("pause").onclick = () => { paused = !paused; controls(); };
@@ -190,7 +201,7 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 $("story").textContent = "Idle. Start to send synthetic purchases to the real checkout service.";
-$("legend").textContent = "Checkout measures successful browser round-trips. Queue wait counts time standing in line, not walking. Averages cover this run. Use one tab and end when done. Safety stop: 60 minutes.";
+$("legend").textContent = "Equal offered traffic: 2 shoppers/second/store, no catch-up bursts. Rails guide a FIFO line: 12 waiting + 3 kiosks. Not admitted counts arrivals turned away at capacity, not failed checkouts. Checkout measures successful browser round-trips; queue wait counts standing, not walking. Averages cover this run. Use one tab. Safety stop: 60 minutes.";
 stores.forEach(s => badge(s, "No observation"));
 controls();
 function frame(t) {
