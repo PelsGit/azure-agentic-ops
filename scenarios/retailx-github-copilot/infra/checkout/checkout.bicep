@@ -336,6 +336,12 @@ resource sre 'Microsoft.App/agents@2026-01-01' = if (!alertsOnly) {
     userAssignedIdentities: { '${sreIdentity.id}': {} }
   }
   properties: {
+    logConfiguration: {
+      applicationInsightsConfiguration: {
+        appId: appInsights.properties.AppId
+        connectionString: appInsights.properties.ConnectionString
+      }
+    }
     actionConfiguration: {
       identity: sreIdentity.id
       accessLevel: 'Low'

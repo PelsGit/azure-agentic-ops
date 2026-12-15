@@ -121,6 +121,14 @@ it does not repair Azure or create GitHub issues. UTC remains fixed when local
 clocks change. `VerifySre` checks its configuration; a useful report still
 requires fresh telemetry and a successful scheduled run.
 
+The deployment template configures the SRE Agent with the scenario's owned
+Application Insights resource for **Operations Hub > Incident Analytics**.
+This uses the agent's `logConfiguration`; it is separate from the
+managed-identity connector used to query checkout telemetry.
+For an existing deployment, follow the
+[Incident Analytics setup guide](docs/incident-analytics.md). The dashboard
+needs incident activity before it can show meaningful metrics.
+
 Configuration uses the preview SRE data-plane API. Writes are journaled:
 if an outcome is unknown, run `ObserveSre` and retain the ownership state;
 do not replay the write. Existing unowned readiness resources are not adopted.

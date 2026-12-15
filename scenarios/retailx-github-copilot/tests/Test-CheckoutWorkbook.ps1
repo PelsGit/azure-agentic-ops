@@ -29,6 +29,14 @@ $actionGroup = @($estateTemplate.resources | Where-Object { $_.type -ceq 'Micros
 Assert-Test ($actionGroup.properties.enabled -eq $true -and
     @($actionGroup.properties.emailReceivers).Count -eq 1 -and $actionGroup.properties.Keys.Count -eq 3) `
     'The action group must retain email notifications without automation receivers.'
+$sreAgent = @($estateTemplate.resources | Where-Object { $_.type -ceq 'Microsoft.App/agents' })[0]
+$appInsightsConfiguration = $sreAgent.properties.logConfiguration.applicationInsightsConfiguration
+$ownedAppInsightsReference = "resourceId('Microsoft.Insights/components', format('appi-{0}', variables('stem')))"
+Assert-Test ($appInsightsConfiguration.appId.EndsWith('.AppId]') -and
+    $appInsightsConfiguration.connectionString.EndsWith('.ConnectionString]') -and
+    $appInsightsConfiguration.appId.Contains($ownedAppInsightsReference) -and
+    $appInsightsConfiguration.connectionString.Contains($ownedAppInsightsReference)) `
+    'The SRE Agent must use the owned Application Insights resource for Operations Hub analytics.'
 $dashboard = @($estateTemplate.resources | Where-Object { $_.name -ceq 'checkout-workbook' })[0]
 Assert-Test (-not $dashboard.ContainsKey('condition')) 'The workbook must deploy with the checkout estate.'
 $workbookTemplate = $dashboard.properties.template
